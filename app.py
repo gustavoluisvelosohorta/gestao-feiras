@@ -8,25 +8,19 @@ st.set_page_config(
     layout="wide"
 )
 
-# Conexão com o Supabase
-@st.cache_resource
-def conectar_supabase():
-    return create_client(
+# Cria uma conexão independente para cada sessão do aplicativo
+if "supabase" not in st.session_state:
+    st.session_state.supabase = create_client(
         st.secrets["supabase"]["url"],
         st.secrets["supabase"]["key"]
     )
 
-supabase = conectar_supabase()
+supabase = st.session_state.supabase
 
-# Inicialização da sessão
-if "usuario" not in st.session_state:
-    st.session_state.usuario = None
 
-if "access_token" not in st.session_state:
-    st.session_state.access_token = None
-
-if "refresh_token" not in st.session_state:
-    st.session_state.refresh_token = None
+# Inicialização dos dados da sessão
+if "usuario_email" not in st.session_state:
+    st.session_state.usuario_email = None
 
 
 # Tela de login
@@ -37,7 +31,10 @@ def tela_login():
     with st.form("form_login"):
         email = st.text_input("E-mail")
         senha = st.text_input("Senha", type="password")
-        entrar = st.form_submit_button("Entrar", use_container_width=True)
+        entrar = st.form_submit_button(
+            "Entrar",
+            use_container_width=True
+        )
 
     if entrar:
         if not email or not senha:
@@ -49,30 +46,29 @@ def tela_login():
                     "password": senha
                 })
 
-                st.session_state.usuario = resposta.user
-                st.session_state.access_token = resposta.session.access_token
-                st.session_state.refresh_token = resposta.session.refresh_token
-
+                st.session_state.usuario_email = resposta.user.email
                 st.rerun()
 
             except Exception:
-                st.error("Não foi possível entrar. Confira o e-mail e a senha.")
+                st.error(
+                    "Não foi possível entrar. Confira o e-mail e a senha."
+                )
 
 
 # Área principal
 def tela_principal():
     st.title("Gestão de Feiras")
 
-    st.write("Sistema de controle de feiras, vendas, produtos e estoque.")
+    st.write(
+        "Sistema de controle de feiras, vendas, produtos e estoque."
+    )
 
     st.sidebar.write("Usuário conectado:")
-    st.sidebar.write(st.session_state.usuario.email)
+    st.sidebar.write(st.session_state.usuario_email)
 
     if st.sidebar.button("Sair"):
         supabase.auth.sign_out()
-        st.session_state.usuario = None
-        st.session_state.access_token = None
-        st.session_state.refresh_token = None
+        st.session_state.usuario_email = None
         st.rerun()
 
     st.divider()
@@ -98,7 +94,7 @@ def tela_principal():
 
 
 # Controle de acesso
-if st.session_state.usuario is None:
+if st.session_state.usuario_email is None:
     tela_login()
 else:
     tela_principal()
