@@ -8,7 +8,7 @@ st.set_page_config(
     layout="wide"
 )
 
-# Cria uma conexão independente para cada sessão do aplicativo
+# Conexão independente para cada sessão
 if "supabase" not in st.session_state:
     st.session_state.supabase = create_client(
         st.secrets["supabase"]["url"],
@@ -18,7 +18,7 @@ if "supabase" not in st.session_state:
 supabase = st.session_state.supabase
 
 
-# Inicialização dos dados da sessão
+# Inicialização da sessão
 if "usuario_email" not in st.session_state:
     st.session_state.usuario_email = None
 
@@ -31,6 +31,7 @@ def tela_login():
     with st.form("form_login"):
         email = st.text_input("E-mail")
         senha = st.text_input("Senha", type="password")
+
         entrar = st.form_submit_button(
             "Entrar",
             use_container_width=True
@@ -88,6 +89,27 @@ def tela_principal():
     with col3:
         st.button("💰 Despesas", use_container_width=True)
         st.button("📊 Relatórios", use_container_width=True)
+
+    st.divider()
+
+    # Teste de conexão e autorização no banco
+    st.subheader("Diagnóstico do sistema")
+
+    if st.button("Testar conexão com o banco"):
+        try:
+            resultado = (
+                supabase.table("feiras")
+                .select("id")
+                .limit(1)
+                .execute()
+            )
+
+            st.success(
+                "Conexão e autorização com o banco funcionando!"
+            )
+
+        except Exception as erro:
+            st.error(f"Falha no acesso ao banco: {erro}")
 
     st.divider()
     st.caption("Sistema em desenvolvimento.")
