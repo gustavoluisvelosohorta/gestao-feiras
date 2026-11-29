@@ -43,6 +43,16 @@ def buscar_feiras():
     return resposta.data
 
 
+def buscar_produtos():
+    resposta = (
+        supabase.table("produtos")
+        .select("*")
+        .order("nome")
+        .execute()
+    )
+    return resposta.data
+
+
 def formatar_data(valor):
     if not valor:
         return "Não informada"
@@ -123,7 +133,6 @@ def modulo_feiras():
         st.session_state["secao_feiras"] = "Lista de feiras"
         st.session_state.ir_lista_feiras = False
 
-    # Recupera mensagem de confirmação
     mensagem = st.session_state.pop("mensagem_feiras", None)
 
     st.title("Feiras")
@@ -161,7 +170,6 @@ def modulo_feiras():
 
     st.divider()
 
-    # Navegação do módulo
     secao = st.radio(
         "Área de trabalho",
         [
@@ -196,7 +204,6 @@ def modulo_feiras():
             key="nova_local"
         )
 
-        # Data de início e opção de término lado a lado
         col_data, col_opcao = st.columns([1, 1])
 
         with col_data:
@@ -214,17 +221,15 @@ def modulo_feiras():
                 key="nova_informar_fim"
             )
 
-        if informar_fim:
-
-            data_fim = st.date_input(
-                "Data de término",
-                value=data_inicio,
-                format="DD/MM/YYYY",
-                key="nova_fim"
-            )
-
-        else:
-            data_fim = None
+            if informar_fim:
+                data_fim = st.date_input(
+                    "Data de término",
+                    value=data_inicio,
+                    format="DD/MM/YYYY",
+                    key="nova_fim"
+                )
+            else:
+                data_fim = None
 
         observacoes = st.text_area(
             "Observações",
@@ -244,11 +249,9 @@ def modulo_feiras():
         ):
 
             if not nome.strip():
-
                 st.warning("Informe o nome da feira.")
 
             elif data_fim and data_fim < data_inicio:
-
                 st.warning(
                     "A data de término não pode ser anterior "
                     "à data de início."
@@ -268,7 +271,6 @@ def modulo_feiras():
                 }
 
                 try:
-
                     supabase.table("feiras").insert(dados).execute()
 
                     st.session_state.mensagem_feiras = (
@@ -306,7 +308,8 @@ def modulo_feiras():
                 feira for feira in feiras
                 if busca.lower() in (
                     (feira.get("nome") or "") + " " +
-                    (feira.get("local") or "")
+                    (feira.get("local") or "") + " " +
+                    (feira.get("observacoes") or "")
                 ).lower()
             ]
 
@@ -369,7 +372,6 @@ def modulo_feiras():
             )
 
             feira = feira_por_id[feira_id]
-
             chave = str(feira_id)
 
             nome_editado = st.text_input(
@@ -384,7 +386,6 @@ def modulo_feiras():
                 key=f"editar_local_{chave}"
             )
 
-            # Data de início e opção de término lado a lado
             col_data, col_opcao = st.columns([1, 1])
 
             with col_data:
@@ -403,23 +404,23 @@ def modulo_feiras():
                     key=f"editar_possui_fim_{chave}"
                 )
 
-            if possui_fim:
+                if possui_fim:
 
-                fim_existente = feira.get("data_fim")
+                    fim_existente = feira.get("data_fim")
 
-                fim_editado = st.date_input(
-                    "Data de término",
-                    value=(
-                        date.fromisoformat(fim_existente)
-                        if fim_existente
-                        else date.fromisoformat(feira["data_inicio"])
-                    ),
-                    format="DD/MM/YYYY",
-                    key=f"editar_fim_{chave}"
-                )
+                    fim_editado = st.date_input(
+                        "Data de término",
+                        value=(
+                            date.fromisoformat(fim_existente)
+                            if fim_existente
+                            else date.fromisoformat(feira["data_inicio"])
+                        ),
+                        format="DD/MM/YYYY",
+                        key=f"editar_fim_{chave}"
+                    )
 
-            else:
-                fim_editado = None
+                else:
+                    fim_editado = None
 
             observacoes_editadas = st.text_area(
                 "Observações",
@@ -481,6 +482,318 @@ def modulo_feiras():
                     except Exception as erro:
                         st.error(
                             f"Erro ao atualizar a feira: {erro}"
+                        )
+
+
+# =====================================================
+# MÓDULO PRODUTOS
+# =====================================================
+
+def modulo_produtos():
+
+    # Limpa o formulário de novo produto após salvar
+    if st.session_state.get("limpar_novo_produto", False):
+
+        for chave in [
+            "novo_produto_codigo",
+            "novo_produto_nome",
+            "novo_produto_descricao",
+            "novo_produto_ativo"
+        ]:
+            st.session_state.pop(chave, None)
+
+        st.session_state.limpar_novo_produto = False
+
+    # Redireciona para a lista após salvar
+    if st.session_state.get("ir_lista_produtos", False):
+
+        st.session_state["secao_produtos"] = "Lista de produtos"
+        st.session_state.ir_lista_produtos = False
+
+    mensagem = st.session_state.pop("mensagem_produtos", None)
+
+    st.title("Produtos")
+    st.caption(
+        "Cadastre e organize os produtos comercializados nas feiras."
+    )
+
+    if mensagem:
+        st.success(mensagem)
+
+    try:
+        produtos = buscar_produtos()
+
+    except Exception as erro:
+        st.error(f"Não foi possível carregar os produtos: {erro}")
+        return
+
+    # Indicadores
+    total_produtos = len(produtos)
+
+    produtos_ativos = sum(
+        1 for produto in produtos
+        if produto.get("ativo", True)
+    )
+
+    produtos_inativos = total_produtos - produtos_ativos
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Total de produtos", total_produtos)
+
+    with col2:
+        st.metric("Produtos ativos", produtos_ativos)
+
+    with col3:
+        st.metric("Produtos inativos", produtos_inativos)
+
+    st.divider()
+
+    secao = st.radio(
+        "Área de trabalho",
+        [
+            "Novo produto",
+            "Lista de produtos",
+            "Editar produto"
+        ],
+        horizontal=True,
+        key="secao_produtos",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    # =================================================
+    # NOVO PRODUTO
+    # =================================================
+
+    if secao == "Novo produto":
+
+        st.subheader("Cadastrar novo produto")
+
+        codigo = st.text_input(
+            "Código",
+            placeholder="Ex.: ST001",
+            key="novo_produto_codigo"
+        )
+
+        nome = st.text_input(
+            "Nome do produto *",
+            placeholder="Ex.: Painel Descoberta",
+            key="novo_produto_nome"
+        )
+
+        descricao = st.text_area(
+            "Descrição",
+            placeholder="Descreva brevemente o produto...",
+            key="novo_produto_descricao"
+        )
+
+        ativo = st.checkbox(
+            "Produto ativo",
+            value=True,
+            key="novo_produto_ativo"
+        )
+
+        st.caption("* Campos obrigatórios")
+
+        if st.button(
+            "Salvar produto",
+            type="primary",
+            use_container_width=True
+        ):
+
+            if not nome.strip():
+
+                st.warning("Informe o nome do produto.")
+
+            else:
+
+                dados = {
+                    "codigo": codigo.strip() or None,
+                    "nome": nome.strip(),
+                    "descricao": descricao.strip() or None,
+                    "ativo": ativo
+                }
+
+                try:
+
+                    supabase.table("produtos").insert(dados).execute()
+
+                    st.session_state.mensagem_produtos = (
+                        "Produto cadastrado com sucesso!"
+                    )
+
+                    st.session_state.limpar_novo_produto = True
+                    st.session_state.ir_lista_produtos = True
+
+                    st.rerun()
+
+                except Exception as erro:
+                    st.error(
+                        "Não foi possível cadastrar o produto. "
+                        "Verifique se o código já está sendo utilizado."
+                    )
+
+    # =================================================
+    # LISTA DE PRODUTOS
+    # =================================================
+
+    elif secao == "Lista de produtos":
+
+        st.subheader("Produtos cadastrados")
+
+        if not produtos:
+
+            st.info("Nenhum produto cadastrado até o momento.")
+
+        else:
+
+            busca = st.text_input(
+                "Buscar produto",
+                placeholder="Digite o nome, código ou descrição..."
+            )
+
+            produtos_filtrados = [
+                produto for produto in produtos
+                if busca.lower() in (
+                    (produto.get("nome") or "") + " " +
+                    (produto.get("codigo") or "") + " " +
+                    (produto.get("descricao") or "")
+                ).lower()
+            ]
+
+            st.caption(
+                f"{len(produtos_filtrados)} produto(s) encontrado(s)"
+            )
+
+            for produto in produtos_filtrados:
+
+                with st.container(border=True):
+
+                    col_info, col_status = st.columns([4, 1])
+
+                    with col_info:
+
+                        st.markdown(f"**{produto['nome']}**")
+
+                        if produto.get("codigo"):
+                            st.caption(
+                                f"Código: {produto['codigo']}"
+                            )
+
+                        if produto.get("descricao"):
+                            st.write(produto["descricao"])
+
+                    with col_status:
+
+                        if produto.get("ativo", True):
+                            st.success("Ativo")
+                        else:
+                            st.caption("Inativo")
+
+    # =================================================
+    # EDITAR PRODUTO
+    # =================================================
+
+    elif secao == "Editar produto":
+
+        st.subheader("Editar informações do produto")
+
+        if not produtos:
+
+            st.info("Cadastre um produto para habilitar a edição.")
+
+        else:
+
+            produto_por_id = {
+                produto["id"]: produto
+                for produto in produtos
+            }
+
+            produto_id = st.selectbox(
+                "Selecione o produto",
+                options=list(produto_por_id.keys()),
+                format_func=lambda id: (
+                    produto_por_id[id]["nome"]
+                    + (
+                        f" ({produto_por_id[id]['codigo']})"
+                        if produto_por_id[id].get("codigo")
+                        else ""
+                    )
+                )
+            )
+
+            produto = produto_por_id[produto_id]
+            chave = str(produto_id)
+
+            codigo_editado = st.text_input(
+                "Código",
+                value=produto.get("codigo") or "",
+                key=f"editar_produto_codigo_{chave}"
+            )
+
+            nome_editado = st.text_input(
+                "Nome do produto *",
+                value=produto["nome"],
+                key=f"editar_produto_nome_{chave}"
+            )
+
+            descricao_editada = st.text_area(
+                "Descrição",
+                value=produto.get("descricao") or "",
+                key=f"editar_produto_descricao_{chave}"
+            )
+
+            ativo_editado = st.checkbox(
+                "Produto ativo",
+                value=produto.get("ativo", True),
+                key=f"editar_produto_ativo_{chave}"
+            )
+
+            st.caption("* Campos obrigatórios")
+
+            if st.button(
+                "Salvar alterações",
+                type="primary",
+                use_container_width=True
+            ):
+
+                if not nome_editado.strip():
+
+                    st.warning("Informe o nome do produto.")
+
+                else:
+
+                    dados_atualizados = {
+                        "codigo": codigo_editado.strip() or None,
+                        "nome": nome_editado.strip(),
+                        "descricao": descricao_editada.strip() or None,
+                        "ativo": ativo_editado
+                    }
+
+                    try:
+
+                        (
+                            supabase.table("produtos")
+                            .update(dados_atualizados)
+                            .eq("id", produto_id)
+                            .execute()
+                        )
+
+                        st.session_state.mensagem_produtos = (
+                            "Alterações do produto salvas com sucesso!"
+                        )
+
+                        st.session_state.ir_lista_produtos = True
+
+                        st.rerun()
+
+                    except Exception as erro:
+                        st.error(
+                            "Não foi possível atualizar o produto. "
+                            "Verifique se o código já está sendo utilizado."
                         )
 
 
@@ -556,6 +869,10 @@ def tela_principal():
     elif pagina == "Feiras":
 
         modulo_feiras()
+
+    elif pagina == "Produtos":
+
+        modulo_produtos()
 
     else:
 
