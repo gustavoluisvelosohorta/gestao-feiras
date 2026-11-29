@@ -3,10 +3,6 @@ import streamlit as st
 from supabase import create_client
 from datetime import date
 
-# =====================================================
-# CONFIGURAÇÃO
-# =====================================================
-
 st.set_page_config(
     page_title="Gestão de Feiras",
     page_icon="📊",
@@ -27,6 +23,9 @@ supabase = st.session_state.supabase
 
 if "usuario_email" not in st.session_state:
     st.session_state.usuario_email = None
+
+if "informar_fim_nova" not in st.session_state:
+    st.session_state.informar_fim_nova = False
 
 
 # =====================================================
@@ -68,10 +67,7 @@ def tela_login():
         with st.form("form_login"):
 
             email = st.text_input("E-mail")
-            senha = st.text_input(
-                "Senha",
-                type="password"
-            )
+            senha = st.text_input("Senha", type="password")
 
             entrar = st.form_submit_button(
                 "Entrar",
@@ -95,8 +91,7 @@ def tela_login():
 
                 except Exception:
                     st.error(
-                        "Não foi possível entrar. "
-                        "Confira o e-mail e a senha."
+                        "Não foi possível entrar. Confira o e-mail e a senha."
                     )
 
 
@@ -120,7 +115,6 @@ def modulo_feiras():
 
     # Indicadores
     total_feiras = len(feiras)
-
     hoje = date.today()
 
     feiras_futuras = sum(
@@ -138,7 +132,6 @@ def modulo_feiras():
 
     st.divider()
 
-    # Abas do módulo
     aba_cadastro, aba_consulta, aba_edicao = st.tabs([
         "＋ Nova feira",
         "Lista de feiras",
@@ -146,12 +139,19 @@ def modulo_feiras():
     ])
 
     # -------------------------------------------------
-    # CADASTRAR
+    # NOVA FEIRA
     # -------------------------------------------------
 
     with aba_cadastro:
 
         st.subheader("Cadastrar nova feira")
+
+        # Esta caixa fica fora do formulário para
+        # atualizar a tela imediatamente.
+        informar_fim = st.checkbox(
+            "Informar data de término",
+            key="informar_fim_nova"
+        )
 
         with st.form("form_nova_feira"):
 
@@ -165,33 +165,27 @@ def modulo_feiras():
                 placeholder="Ex.: Tribunal de Justiça - Raja Gabaglia"
             )
 
-            col_data1, col_data2 = st.columns(2)
+            data_inicio = st.date_input(
+                "Data de início *",
+                value=date.today(),
+                format="DD/MM/YYYY"
+            )
 
-            with col_data1:
-                data_inicio = st.date_input(
-                    "Data de início *",
-                    value=date.today(),
+            if informar_fim:
+                data_fim = st.date_input(
+                    "Data de término",
+                    value=data_inicio,
                     format="DD/MM/YYYY"
                 )
-
-            with col_data2:
-
-                possui_data_fim = st.checkbox(
-                    "Informar data de término"
-                )
-
-                if possui_data_fim:
-                    data_fim = st.date_input(
-                        "Data de término",
-                        value=data_inicio,
-                        format="DD/MM/YYYY"
-                    )
-                else:
-                    data_fim = None
+            else:
+                data_fim = None
 
             observacoes = st.text_area(
                 "Observações",
-                placeholder="Informações adicionais sobre a feira..."
+                placeholder=(
+                    "Endereço completo, referências de localização "
+                    "ou outras informações..."
+                )
             )
 
             salvar = st.form_submit_button(
@@ -234,7 +228,7 @@ def modulo_feiras():
                     st.error(f"Erro ao cadastrar a feira: {erro}")
 
     # -------------------------------------------------
-    # CONSULTAR
+    # LISTA DE FEIRAS
     # -------------------------------------------------
 
     with aba_consulta:
@@ -243,9 +237,7 @@ def modulo_feiras():
 
         if not feiras:
 
-            st.info(
-                "Nenhuma feira cadastrada até o momento."
-            )
+            st.info("Nenhuma feira cadastrada até o momento.")
 
         else:
 
@@ -280,21 +272,17 @@ def modulo_feiras():
 
                     with col_inicio:
                         st.caption("Início")
-                        st.write(
-                            formatar_data(feira["data_inicio"])
-                        )
+                        st.write(formatar_data(feira["data_inicio"]))
 
                     with col_fim:
                         st.caption("Término")
-                        st.write(
-                            formatar_data(feira.get("data_fim"))
-                        )
+                        st.write(formatar_data(feira.get("data_fim")))
 
                     if feira.get("observacoes"):
                         st.caption(feira["observacoes"])
 
     # -------------------------------------------------
-    # EDITAR
+    # EDITAR FEIRA
     # -------------------------------------------------
 
     with aba_edicao:
@@ -320,62 +308,51 @@ def modulo_feiras():
 
             feira = feira_por_id[feira_id]
 
+            # A caixa também fica fora do formulário.
+            possui_fim = st.checkbox(
+                "Informar data de término",
+                value=bool(feira.get("data_fim")),
+                key=f"possui_fim_{feira_id}"
+            )
+
             with st.form("form_editar_feira"):
 
                 nome_editado = st.text_input(
                     "Nome da feira *",
-                    value=feira["nome"],
-                    key=f"nome_editar_{feira_id}"
+                    value=feira["nome"]
                 )
 
                 local_editado = st.text_input(
                     "Local",
-                    value=feira.get("local") or "",
-                    key=f"local_editar_{feira_id}"
+                    value=feira.get("local") or ""
                 )
 
-                col_data1, col_data2 = st.columns(2)
+                inicio_editado = st.date_input(
+                    "Data de início *",
+                    value=date.fromisoformat(feira["data_inicio"]),
+                    format="DD/MM/YYYY"
+                )
 
-                with col_data1:
-                    inicio_editado = st.date_input(
-                        "Data de início *",
-                        value=date.fromisoformat(
-                            feira["data_inicio"]
-                        ),
-                        format="DD/MM/YYYY",
-                        key=f"inicio_editar_{feira_id}"
-                    )
-
-                with col_data2:
+                if possui_fim:
 
                     fim_existente = feira.get("data_fim")
 
-                    possui_fim_editado = st.checkbox(
-                        "Informar data de término",
-                        value=bool(fim_existente),
-                        key=f"possui_fim_{feira_id}"
+                    fim_editado = st.date_input(
+                        "Data de término",
+                        value=(
+                            date.fromisoformat(fim_existente)
+                            if fim_existente
+                            else date.fromisoformat(feira["data_inicio"])
+                        ),
+                        format="DD/MM/YYYY"
                     )
 
-                    if possui_fim_editado:
-                        fim_editado = st.date_input(
-                            "Data de término",
-                            value=(
-                                date.fromisoformat(fim_existente)
-                                if fim_existente
-                                else date.fromisoformat(
-                                    feira["data_inicio"]
-                                )
-                            ),
-                            format="DD/MM/YYYY",
-                            key=f"fim_editar_{feira_id}"
-                        )
-                    else:
-                        fim_editado = None
+                else:
+                    fim_editado = None
 
                 observacoes_editadas = st.text_area(
                     "Observações",
-                    value=feira.get("observacoes") or "",
-                    key=f"obs_editar_{feira_id}"
+                    value=feira.get("observacoes") or ""
                 )
 
                 atualizar = st.form_submit_button(
@@ -389,13 +366,10 @@ def modulo_feiras():
                 if not nome_editado.strip():
                     st.warning("Informe o nome da feira.")
 
-                elif (
-                    fim_editado
-                    and fim_editado < inicio_editado
-                ):
+                elif fim_editado and fim_editado < inicio_editado:
                     st.warning(
-                        "A data de término não pode ser "
-                        "anterior à data de início."
+                        "A data de término não pode ser anterior "
+                        "à data de início."
                     )
 
                 else:
@@ -440,10 +414,7 @@ def modulo_feiras():
 def tela_inicio():
 
     st.title("Visão geral")
-
-    st.write(
-        "Bem-vindo ao sistema de gestão de feiras."
-    )
+    st.write("Bem-vindo ao sistema de gestão de feiras.")
 
     st.divider()
 
@@ -468,11 +439,7 @@ def tela_inicio():
 def tela_principal():
 
     st.sidebar.title("Gestão de Feiras")
-
-    st.sidebar.caption(
-        st.session_state.usuario_email
-    )
-
+    st.sidebar.caption(st.session_state.usuario_email)
     st.sidebar.divider()
 
     pagina = st.sidebar.radio(
@@ -518,6 +485,5 @@ def tela_principal():
 
 if st.session_state.usuario_email is None:
     tela_login()
-
 else:
     tela_principal()
