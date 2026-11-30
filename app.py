@@ -1,6 +1,6 @@
 import streamlit as st
 from supabase import create_client
-from datetime import date
+from datetime import date, datetime, time
 
 # =====================================================
 # CONFIGURAÇÃO GERAL
@@ -353,10 +353,7 @@ def modulo_feiras():
                         st.session_state.ir_lista_feiras = True
                         st.rerun()
                     except Exception as erro:
-                        st.error(f"Erro ao atualizar a feira: {erro}")
-
-
-# =====================================================
+                        st.error(f"Erro ao atualizar a feira: {erro}")# =====================================================
 # MÓDULO PRODUTOS
 # =====================================================
 
@@ -564,10 +561,7 @@ def modulo_produtos():
                         st.error(
                             "Não foi possível atualizar o produto. "
                             "Verifique se o código já está sendo utilizado."
-                        )
-
-
-# =====================================================
+                        )# =====================================================
 # MÓDULO PRODUTOS POR FEIRA
 # =====================================================
 
@@ -951,7 +945,648 @@ def modulo_produtos_feira():
                     st.error(
                         "Não foi possível atualizar a associação. "
                         "Confira os dados e tente novamente."
+                    )# =====================================================
+# FUNÇÕES DE ESTOQUE
+# =====================================================
+
+def buscar_movimentacoes_estoque():
+    resposta = (
+        supabase.table("movimentacoes_estoque")
+        .select("*")
+        .order("data_movimentacao", desc=True)
+        .execute()
+    )
+    return resposta.data
+
+
+def calcular_saldo_estoque(movimentacoes, produto_id, local, feira_id=None):
+    saldo = 0
+
+    for movimento in movimentacoes:
+        if movimento["produto_id"] != produto_id:
+            continue
+
+        if local == "CENTRAL":
+            if movimento["destino"] == "CENTRAL":
+                saldo += int(movimento["quantidade"])
+            if movimento["origem"] == "CENTRAL":
+                saldo -= int(movimento["quantidade"])
+
+        elif local == "FEIRA":
+            if movimento.get("feira_id") != feira_id:
+                continue
+
+            if movimento["destino"] == "FEIRA":
+                saldo += int(movimento["quantidade"])
+            if movimento["origem"] == "FEIRA":
+                saldo -= int(movimento["quantidade"])
+
+    return saldo
+
+
+def nome_tipo_movimentacao(tipo):
+    nomes = {
+        "ENTRADA": "Entrada no estoque central",
+        "ENVIO_FEIRA": "Envio para feira",
+        "RETORNO_FEIRA": "Retorno ao estoque central",
+        "VENDA": "Venda",
+        "PERDA": "Perda",
+        "OUTRA_SAIDA": "Outra saída",
+        "AJUSTE_ENTRADA": "Ajuste de entrada",
+        "AJUSTE_SAIDA": "Ajuste de saída",
+        "ESTORNO_VENDA": "Estorno de venda"
+    }
+    return nomes.get(tipo, tipo)
+
+
+# =====================================================
+# MÓDULO ESTOQUE
+# =====================================================
+
+def modulo_estoque():
+
+    if st.session_state.get("limpar_movimentacao_estoque", False):
+        for chave in [
+            "estoque_produto",
+            "estoque_quantidade",
+            "estoque_data",
+            "estoque_observacoes"
+        ]:
+            st.session_state.pop(chave, None)
+
+        st.session_state.limpar_movimentacao_estoque = False
+
+    mensagem = st.session_state.pop("mensagem_estoque", None)
+
+    st.title("Estoque")
+    st.caption(
+        "Controle as entradas, os envios para feiras, os retornos "
+        "e as demais movimentações dos produtos."
+    )
+
+    if mensagem:
+        st.success(mensagem)
+
+    try:
+        produtos = buscar_produtos()
+        feiras = buscar_feiras()
+        movimentacoes = buscar_movimentacoes_estoque()
+    except Exception as erro:
+        st.error(f"Não foi possível carregar os dados do estoque: {erro}")
+        return
+
+    produtos_por_id = {p["id"]: p for p in produtos}
+    feiras_por_id = {f["id"]: f for f in feiras}
+
+    produtos_ativos = [
+        p for p in produtos
+        if p.get("ativo", True)
+    ]
+
+    # -------------------------------------------------
+    # INDICADORES
+    # -------------------------------------------------
+
+    produtos_com_saldo = 0
+    unidades_central = 0
+
+    for produto in produtos:
+        saldo = calcular_saldo_estoque(
+            movimentacoes,
+            produto["id"],
+            "CENTRAL"
+        )
+
+        if saldo > 0:
+            produtos_com_saldo += 1
+
+        unidades_central += saldo
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Produtos cadastrados",
+        len(produtos)
+    )
+
+    col2.metric(
+        "Produtos com saldo central",
+        produtos_com_saldo
+    )
+
+    col3.metric(
+        "Unidades no estoque central",
+        unidades_central
+    )
+
+    st.divider()
+
+    secao = st.radio(
+        "Área de trabalho",
+        [
+            "Saldos de estoque",
+            "Nova movimentação",
+            "Histórico de movimentações"
+        ],
+        horizontal=True,
+        key="secao_estoque",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    # -------------------------------------------------
+    # SALDOS DE ESTOQUE
+    # -------------------------------------------------
+
+    if secao == "Saldos de estoque":
+
+        st.subheader("Estoque central")
+
+        busca = st.text_input(
+            "Buscar produto",
+            placeholder="Digite o nome do produto..."
+        )
+
+        produtos_filtrados = [
+            p for p in produtos
+            if busca.lower() in p["nome"].lower()
+        ]
+
+        if not produtos_filtrados:
+            st.info("Nenhum produto encontrado.")
+        else:
+            for produto in produtos_filtrados:
+
+                saldo = calcular_saldo_estoque(
+                    movimentacoes,
+                    produto["id"],
+                    "CENTRAL"
+                )
+
+                with st.container(border=True):
+                    st.markdown(f"**{produto['nome']}**")
+
+                    col_saldo, col_status = st.columns(2)
+
+                    col_saldo.caption("Saldo no estoque central")
+                    col_saldo.write(f"{saldo} unidade(s)")
+
+                    col_status.caption("Situação")
+
+                    if saldo > 0:
+                        col_status.success("Com estoque")
+                    elif saldo == 0:
+                        col_status.info("Sem estoque")
+                    else:
+                        col_status.error("Saldo negativo — verificar")
+
+        st.divider()
+        st.subheader("Estoque por feira")
+
+        if not feiras:
+            st.info("Cadastre uma feira para consultar os saldos por evento.")
+        else:
+            feira_consulta_id = st.selectbox(
+                "Selecione a feira",
+                options=[f["id"] for f in feiras],
+                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                key="estoque_feira_consulta"
+            )
+
+            produtos_com_movimento = [
+                p for p in produtos
+                if any(
+                    m.get("produto_id") == p["id"]
+                    and m.get("feira_id") == feira_consulta_id
+                    for m in movimentacoes
+                )
+            ]
+
+            if not produtos_com_movimento:
+                st.info("Ainda não existem movimentações de estoque nesta feira.")
+            else:
+                for produto in produtos_com_movimento:
+
+                    saldo = calcular_saldo_estoque(
+                        movimentacoes,
+                        produto["id"],
+                        "FEIRA",
+                        feira_consulta_id
                     )
+
+                    with st.container(border=True):
+                        st.markdown(f"**{produto['nome']}**")
+                        st.caption(
+                            f"Feira: {feiras_por_id[feira_consulta_id]['nome']}"
+                        )
+
+                        col_saldo, col_status = st.columns(2)
+
+                        col_saldo.caption("Saldo disponível na feira")
+                        col_saldo.write(f"{saldo} unidade(s)")
+
+                        col_status.caption("Situação")
+
+                        if saldo > 0:
+                            col_status.success("Com estoque")
+                        elif saldo == 0:
+                            col_status.info("Sem estoque")
+                        else:
+                            col_status.error("Saldo negativo — verificar")
+
+    # -------------------------------------------------
+    # NOVA MOVIMENTAÇÃO
+    # -------------------------------------------------
+
+    elif secao == "Nova movimentação":
+
+        st.subheader("Registrar movimentação")
+
+        if not produtos_ativos:
+            st.info("Cadastre ou ative um produto antes de movimentar o estoque.")
+            return
+
+        operacao = st.selectbox(
+            "Tipo de operação",
+            [
+                "Entrada no estoque central",
+                "Enviar produtos para uma feira",
+                "Retornar produtos ao estoque central",
+                "Registrar perda ou outra saída",
+                "Ajuste de entrada",
+                "Ajuste de saída"
+            ],
+            key="estoque_operacao"
+        )
+
+        produto_id = st.selectbox(
+            "Produto *",
+            options=[p["id"] for p in produtos_ativos],
+            format_func=lambda item_id: produtos_por_id[item_id]["nome"],
+            key="estoque_produto"
+        )
+
+        feira_id = None
+        tipo = None
+        origem = None
+        destino = None
+
+        if operacao == "Entrada no estoque central":
+            tipo = "ENTRADA"
+            origem = "EXTERNO"
+            destino = "CENTRAL"
+
+            st.info(
+                "Registra produtos recebidos de fornecedores ou adquiridos "
+                "para compor o estoque central."
+            )
+
+        elif operacao == "Enviar produtos para uma feira":
+            tipo = "ENVIO_FEIRA"
+            origem = "CENTRAL"
+            destino = "FEIRA"
+
+            if not feiras:
+                st.warning("Cadastre uma feira antes de registrar um envio.")
+                return
+
+            feira_id = st.selectbox(
+                "Feira de destino *",
+                options=[f["id"] for f in feiras],
+                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                key="estoque_feira_envio"
+            )
+
+            saldo_disponivel = calcular_saldo_estoque(
+                movimentacoes,
+                produto_id,
+                "CENTRAL"
+            )
+
+            st.caption(
+                f"Saldo atual no estoque central: {saldo_disponivel} unidade(s)"
+            )
+
+        elif operacao == "Retornar produtos ao estoque central":
+            tipo = "RETORNO_FEIRA"
+            origem = "FEIRA"
+            destino = "CENTRAL"
+
+            if not feiras:
+                st.warning("Cadastre uma feira antes de registrar um retorno.")
+                return
+
+            feira_id = st.selectbox(
+                "Feira de origem *",
+                options=[f["id"] for f in feiras],
+                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                key="estoque_feira_retorno"
+            )
+
+            saldo_disponivel = calcular_saldo_estoque(
+                movimentacoes,
+                produto_id,
+                "FEIRA",
+                feira_id
+            )
+
+            st.caption(
+                f"Saldo atual deste produto na feira: {saldo_disponivel} unidade(s)"
+            )
+
+        elif operacao == "Registrar perda ou outra saída":
+
+            tipo_saida = st.selectbox(
+                "Motivo da saída",
+                ["Perda", "Outra saída"]
+            )
+
+            tipo = "PERDA" if tipo_saida == "Perda" else "OUTRA_SAIDA"
+
+            local_saida = st.radio(
+                "Local de origem",
+                ["Estoque central", "Estoque de uma feira"],
+                horizontal=True
+            )
+
+            if local_saida == "Estoque central":
+                origem = "CENTRAL"
+                destino = "EXTERNO"
+            else:
+                origem = "FEIRA"
+                destino = "EXTERNO"
+
+                if not feiras:
+                    st.warning("Cadastre uma feira antes de registrar a saída.")
+                    return
+
+                feira_id = st.selectbox(
+                    "Feira de origem *",
+                    options=[f["id"] for f in feiras],
+                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                    key="estoque_feira_saida"
+                )
+
+            saldo_disponivel = calcular_saldo_estoque(
+                movimentacoes,
+                produto_id,
+                "CENTRAL" if origem == "CENTRAL" else "FEIRA",
+                feira_id
+            )
+
+            st.caption(
+                f"Saldo disponível na origem: {saldo_disponivel} unidade(s)"
+            )
+
+        elif operacao == "Ajuste de entrada":
+
+            tipo = "AJUSTE_ENTRADA"
+            origem = "EXTERNO"
+
+            local_ajuste = st.radio(
+                "Local que receberá o ajuste",
+                ["Estoque central", "Estoque de uma feira"],
+                horizontal=True
+            )
+
+            if local_ajuste == "Estoque central":
+                destino = "CENTRAL"
+            else:
+                destino = "FEIRA"
+
+                if not feiras:
+                    st.warning("Cadastre uma feira antes de registrar o ajuste.")
+                    return
+
+                feira_id = st.selectbox(
+                    "Feira que receberá o ajuste *",
+                    options=[f["id"] for f in feiras],
+                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                    key="estoque_feira_ajuste_entrada"
+                )
+
+        elif operacao == "Ajuste de saída":
+
+            tipo = "AJUSTE_SAIDA"
+            destino = "EXTERNO"
+
+            local_ajuste = st.radio(
+                "Local de origem do ajuste",
+                ["Estoque central", "Estoque de uma feira"],
+                horizontal=True
+            )
+
+            if local_ajuste == "Estoque central":
+                origem = "CENTRAL"
+            else:
+                origem = "FEIRA"
+
+                if not feiras:
+                    st.warning("Cadastre uma feira antes de registrar o ajuste.")
+                    return
+
+                feira_id = st.selectbox(
+                    "Feira de origem *",
+                    options=[f["id"] for f in feiras],
+                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                    key="estoque_feira_ajuste_saida"
+                )
+
+        col_qtd, col_data = st.columns(2)
+
+        with col_qtd:
+            quantidade = st.number_input(
+                "Quantidade *",
+                min_value=1,
+                value=1,
+                step=1,
+                key="estoque_quantidade"
+            )
+
+        with col_data:
+            data_movimentacao = st.date_input(
+                "Data da movimentação",
+                value=date.today(),
+                format="DD/MM/YYYY",
+                key="estoque_data"
+            )
+
+        observacoes = st.text_area(
+            "Observações",
+            placeholder="Informações complementares sobre esta movimentação...",
+            key="estoque_observacoes"
+        )
+
+        st.caption(
+            "As vendas e os estornos de vendas são registrados automaticamente "
+            "pelo sistema. Não é necessário lançá-los manualmente aqui."
+        )
+
+        if st.button(
+            "Registrar movimentação",
+            type="primary",
+            use_container_width=True
+        ):
+
+            if quantidade <= 0:
+                st.warning("Informe uma quantidade maior que zero.")
+            else:
+
+                dados = {
+                    "produto_id": produto_id,
+                    "feira_id": feira_id,
+                    "tipo": tipo,
+                    "quantidade": int(quantidade),
+                    "data_movimentacao": datetime.combine(
+                        data_movimentacao,
+                        time.min
+                    ).isoformat(),
+                    "origem": origem,
+                    "destino": destino,
+                    "observacoes": observacoes.strip() or None
+                }
+
+                try:
+                    supabase.table("movimentacoes_estoque").insert(
+                        dados
+                    ).execute()
+
+                    st.session_state.mensagem_estoque = (
+                        "Movimentação registrada com sucesso!"
+                    )
+
+                    st.session_state.limpar_movimentacao_estoque = True
+
+                    st.rerun()
+
+                except Exception as erro:
+                    st.error(
+                        "Não foi possível registrar a movimentação. "
+                        "Verifique o saldo disponível e os dados informados."
+                    )
+                    st.caption(str(erro))
+
+    # -------------------------------------------------
+    # HISTÓRICO DE MOVIMENTAÇÕES
+    # -------------------------------------------------
+
+    elif secao == "Histórico de movimentações":
+
+        st.subheader("Histórico de movimentações")
+
+        if not movimentacoes:
+            st.info("Nenhuma movimentação registrada até o momento.")
+            return
+
+        col_filtro1, col_filtro2 = st.columns(2)
+
+        with col_filtro1:
+            filtro_produto = st.selectbox(
+                "Filtrar por produto",
+                options=["TODOS"] + list(produtos_por_id.keys()),
+                format_func=lambda item_id: (
+                    "Todos os produtos"
+                    if item_id == "TODOS"
+                    else produtos_por_id[item_id]["nome"]
+                )
+            )
+
+        with col_filtro2:
+            filtro_tipo = st.selectbox(
+                "Filtrar por operação",
+                options=["TODAS"] + [
+                    "ENTRADA",
+                    "ENVIO_FEIRA",
+                    "RETORNO_FEIRA",
+                    "VENDA",
+                    "PERDA",
+                    "OUTRA_SAIDA",
+                    "AJUSTE_ENTRADA",
+                    "AJUSTE_SAIDA",
+                    "ESTORNO_VENDA"
+                ],
+                format_func=lambda tipo: (
+                    "Todas as operações"
+                    if tipo == "TODAS"
+                    else nome_tipo_movimentacao(tipo)
+                )
+            )
+
+        movimentacoes_filtradas = movimentacoes
+
+        if filtro_produto != "TODOS":
+            movimentacoes_filtradas = [
+                m for m in movimentacoes_filtradas
+                if m["produto_id"] == filtro_produto
+            ]
+
+        if filtro_tipo != "TODAS":
+            movimentacoes_filtradas = [
+                m for m in movimentacoes_filtradas
+                if m["tipo"] == filtro_tipo
+            ]
+
+        st.caption(
+            f"{len(movimentacoes_filtradas)} movimentação(ões) encontrada(s)"
+        )
+
+        for movimento in movimentacoes_filtradas:
+
+            produto = produtos_por_id.get(
+                movimento["produto_id"],
+                {}
+            )
+
+            feira = feiras_por_id.get(
+                movimento.get("feira_id"),
+                {}
+            )
+
+            data_texto = "Data não informada"
+
+            if movimento.get("data_movimentacao"):
+                try:
+                    data_texto = datetime.fromisoformat(
+                        movimento["data_movimentacao"].replace("Z", "+00:00")
+                    ).strftime("%d/%m/%Y")
+                except Exception:
+                    data_texto = movimento["data_movimentacao"]
+
+            with st.container(border=True):
+
+                st.markdown(
+                    f"**{produto.get('nome', 'Produto não encontrado')}**"
+                )
+
+                st.caption(
+                    nome_tipo_movimentacao(movimento["tipo"])
+                )
+
+                col_qtd, col_data, col_local = st.columns(3)
+
+                col_qtd.caption("Quantidade")
+                col_qtd.write(
+                    f"{movimento['quantidade']} unidade(s)"
+                )
+
+                col_data.caption("Data")
+                col_data.write(data_texto)
+
+                col_local.caption("Feira / Local")
+
+                if movimento.get("feira_id"):
+                    col_local.write(feira.get("nome", "Feira não encontrada"))
+                else:
+                    col_local.write("Estoque central")
+
+                st.caption(
+                    f"Origem: {movimento['origem']}  |  "
+                    f"Destino: {movimento['destino']}"
+                )
+
+                if movimento.get("observacoes"):
+                    st.write(movimento["observacoes"])
 
 
 # =====================================================
@@ -959,6 +1594,7 @@ def modulo_produtos_feira():
 # =====================================================
 
 def tela_inicio():
+
     st.title("Visão geral")
     st.write("Bem-vindo ao sistema de gestão de feiras.")
     st.divider()
@@ -970,7 +1606,7 @@ def tela_inicio():
         st.warning("Não foi possível carregar os indicadores.")
 
     st.info(
-        "Os indicadores de vendas, estoque e financeiro "
+        "Os indicadores de vendas e financeiro "
         "serão disponibilizados conforme os módulos forem implementados."
     )
 
@@ -980,6 +1616,7 @@ def tela_inicio():
 # =====================================================
 
 def tela_principal():
+
     st.sidebar.title("Gestão de Feiras")
     st.sidebar.caption(st.session_state.usuario_email)
     st.sidebar.divider()
@@ -1000,20 +1637,29 @@ def tela_principal():
     )
 
     pagina_anterior = st.session_state.get("pagina_anterior")
+
     if pagina != pagina_anterior:
+
         secoes_iniciais = {
             "Feiras": ("secao_feiras", "Lista de feiras"),
             "Produtos": ("secao_produtos", "Lista de produtos"),
-            "Produtos por feira": ("secao_produtos_feira", "Lista de associações")
+            "Produtos por feira": (
+                "secao_produtos_feira",
+                "Lista de associações"
+            ),
+            "Estoque": ("secao_estoque", "Saldos de estoque")
         }
+
         if pagina in secoes_iniciais:
             chave_secao, valor_inicial = secoes_iniciais[pagina]
             st.session_state[chave_secao] = valor_inicial
+
         st.session_state["pagina_anterior"] = pagina
 
     st.sidebar.divider()
 
     if st.sidebar.button("Sair da conta", use_container_width=True):
+
         try:
             supabase.auth.sign_out()
         finally:
@@ -1022,12 +1668,19 @@ def tela_principal():
 
     if pagina == "Visão geral":
         tela_inicio()
+
     elif pagina == "Feiras":
         modulo_feiras()
+
     elif pagina == "Produtos":
         modulo_produtos()
+
     elif pagina == "Produtos por feira":
         modulo_produtos_feira()
+
+    elif pagina == "Estoque":
+        modulo_estoque()
+
     else:
         st.title(pagina)
         st.info("Este módulo será implementado nas próximas etapas.")
