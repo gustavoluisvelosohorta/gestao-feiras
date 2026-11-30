@@ -1,3 +1,4 @@
+
 import streamlit as st
 from supabase import create_client
 from datetime import date, datetime, time
@@ -353,7 +354,10 @@ def modulo_feiras():
                         st.session_state.ir_lista_feiras = True
                         st.rerun()
                     except Exception as erro:
-                        st.error(f"Erro ao atualizar a feira: {erro}")# =====================================================
+                        st.error(f"Erro ao atualizar a feira: {erro}")
+
+
+# =====================================================
 # MÓDULO PRODUTOS
 # =====================================================
 
@@ -767,7 +771,9 @@ def modulo_produtos_feira():
                     st.error(
                         "Não foi possível salvar a associação. "
                         "Verifique se o produto já está associado a esta feira."
-                    )    # -------------------------------------------------
+                    )
+
+    # -------------------------------------------------
     # LISTA DE ASSOCIAÇÕES
     # -------------------------------------------------
 
@@ -1026,7 +1032,7 @@ def modulo_estoque():
         ]:
             st.session_state.pop(chave, None)
 
-        # Após salvar, a tela inicial do módulo passa a ser a consulta de saldos.
+        # A seção é atualizada antes da criação do widget que utiliza essa chave.
         st.session_state["secao_estoque"] = "Saldos de estoque"
         st.session_state.limpar_movimentacao_estoque = False
 
@@ -1107,7 +1113,9 @@ def modulo_estoque():
         label_visibility="collapsed"
     )
 
-    st.divider()    # -------------------------------------------------
+    st.divider()
+
+    # -------------------------------------------------
     # SALDOS DE ESTOQUE
     # -------------------------------------------------
 
@@ -1232,6 +1240,37 @@ def modulo_estoque():
             key="estoque_operacao"
         )
 
+        # Orientação contextual para cada tipo de operação.
+        orientacoes_operacao = {
+            "Entrada no estoque central": (
+                "Registra produtos recebidos de fornecedores ou adquiridos "
+                "para compor o estoque central."
+            ),
+            "Enviar produtos para uma feira": (
+                "Transfere produtos do estoque central para o estoque de uma feira. "
+                "A quantidade informada será retirada do saldo central e adicionada "
+                "ao saldo do evento."
+            ),
+            "Retornar produtos ao estoque central": (
+                "Registra a devolução de produtos de uma feira para o estoque central. "
+                "A quantidade será retirada do saldo da feira e adicionada ao central."
+            ),
+            "Registrar perda ou outra saída": (
+                "Registra produtos retirados do estoque por perda, avaria, consumo "
+                "ou outro motivo. Informe de qual local os produtos serão retirados."
+            ),
+            "Ajuste de entrada": (
+                "Acrescenta unidades ao saldo do estoque central ou de uma feira. "
+                "Use para corrigir uma contagem ou registrar uma entrada excepcional."
+            ),
+            "Ajuste de saída": (
+                "Reduz unidades do saldo do estoque central ou de uma feira. "
+                "Use para corrigir uma contagem ou registrar uma saída excepcional."
+            )
+        }
+
+        st.info(orientacoes_operacao[operacao])
+
         produto_id = st.selectbox(
             "Produto *",
             options=[p["id"] for p in produtos_ativos],
@@ -1248,11 +1287,6 @@ def modulo_estoque():
             tipo = "ENTRADA"
             origem = "EXTERNO"
             destino = "CENTRAL"
-
-            st.info(
-                "Registra produtos recebidos de fornecedores ou adquiridos "
-                "para compor o estoque central."
-            )
 
         elif operacao == "Enviar produtos para uma feira":
             tipo = "ENVIO_FEIRA"
@@ -1469,8 +1503,9 @@ def modulo_estoque():
                     )
 
                     st.session_state.limpar_movimentacao_estoque = True
-                    st.session_state["secao_estoque"] = "Saldos de estoque"
 
+                    # A seção será alterada no início da próxima execução,
+                    # antes da criação do widget secao_estoque.
                     st.rerun()
 
                 except Exception as erro:
@@ -1478,7 +1513,9 @@ def modulo_estoque():
                         "Não foi possível registrar a movimentação. "
                         "Verifique o saldo disponível e os dados informados."
                     )
-                    st.caption(str(erro))    # -------------------------------------------------
+                    st.caption(str(erro))
+
+    # -------------------------------------------------
     # HISTÓRICO DE MOVIMENTAÇÕES
     # -------------------------------------------------
 
