@@ -146,7 +146,7 @@ def modulo_feiras():
 
     secao = st.radio(
         "Área de trabalho",
-        ["Nova feira", "Lista de feiras", "Editar feira"],
+        ["Lista de feiras", "Nova feira", "Editar feira"],
         horizontal=True,
         key="secao_feiras",
         label_visibility="collapsed"
@@ -401,7 +401,7 @@ def modulo_produtos():
 
     secao = st.radio(
         "Área de trabalho",
-        ["Novo produto", "Lista de produtos", "Editar produto"],
+        ["Lista de produtos", "Novo produto", "Editar produto"],
         horizontal=True,
         key="secao_produtos",
         label_visibility="collapsed"
@@ -628,7 +628,7 @@ def modulo_produtos_feira():
 
     secao = st.radio(
         "Área de trabalho",
-        ["Nova associação", "Lista de associações", "Editar associação"],
+        ["Lista de associações", "Nova associação", "Editar associação"],
         horizontal=True,
         key="secao_produtos_feira",
         label_visibility="collapsed"
@@ -693,7 +693,8 @@ def modulo_produtos_feira():
             valor_base = st.number_input(
                 "Valor-base unitário (R$) *",
                 min_value=0.0,
-                value=0.0,
+                value=None,
+                placeholder="Ex.: 20,00",
                 step=0.50,
                 format="%.2f",
                 key="pf_valor_base"
@@ -702,7 +703,8 @@ def modulo_produtos_feira():
             percentual = st.number_input(
                 "Percentual de acréscimo (%)",
                 min_value=0.0,
-                value=0.0,
+                value=None,
+                placeholder="Ex.: 15,00",
                 step=1.0,
                 format="%.2f",
                 key="pf_percentual"
@@ -713,7 +715,8 @@ def modulo_produtos_feira():
             preco_publico = st.number_input(
                 "Preço de venda ao público (R$) *",
                 min_value=0.0,
-                value=0.0,
+                value=None,
+                placeholder="Ex.: 23,00",
                 step=0.50,
                 format="%.2f",
                 key="pf_preco_publico"
@@ -722,7 +725,8 @@ def modulo_produtos_feira():
             quantidade = st.number_input(
                 "Quantidade levada",
                 min_value=0,
-                value=0,
+                value=None,
+                placeholder="Ex.: 10",
                 step=1,
                 key="pf_quantidade"
             )
@@ -740,9 +744,9 @@ def modulo_produtos_feira():
         )
 
         if st.button("Salvar associação", type="primary", use_container_width=True):
-            if valor_base <= 0:
+            if valor_base is None or valor_base <= 0:
                 st.warning("Informe um valor-base maior que zero.")
-            elif preco_publico <= 0:
+            elif preco_publico is None or preco_publico <= 0:
                 st.warning("Informe um preço de venda maior que zero.")
             else:
                 dados = {
@@ -751,7 +755,7 @@ def modulo_produtos_feira():
                     "valor_base_unitario": valor_base,
                     "percentual_acrescimo": percentual,
                     "preco_venda_publico": preco_publico,
-                    "quantidade_levada": int(quantidade),
+                    "quantidade_levada": int(quantidade or 0),
                     "observacoes": observacoes.strip() or None
                 }
                 try:
@@ -821,9 +825,16 @@ def modulo_produtos_feira():
                 st.markdown(f"**{produto.get('nome', 'Produto não encontrado')}**")
                 st.caption(f"Feira: {feira.get('nome', 'Não encontrada')}")
 
-                col_base, col_preco, col_qtd = st.columns(3)
+                col_base, col_percentual, col_preco, col_qtd = st.columns(4)
                 col_base.caption("Valor-base")
                 col_base.write(formatar_moeda(associacao["valor_base_unitario"]))
+                col_percentual.caption("Acréscimo")
+                percentual_lista = associacao.get("percentual_acrescimo")
+                col_percentual.write(
+                    f"{float(percentual_lista):.2f}%".replace(".", ",")
+                    if percentual_lista is not None
+                    else "Não informado"
+                )
                 col_preco.caption("Preço público")
                 col_preco.write(formatar_moeda(associacao["preco_venda_publico"]))
                 col_qtd.caption("Quantidade levada")
@@ -987,6 +998,18 @@ def tela_principal():
             "Configurações"
         ]
     )
+
+    pagina_anterior = st.session_state.get("pagina_anterior")
+    if pagina != pagina_anterior:
+        secoes_iniciais = {
+            "Feiras": ("secao_feiras", "Lista de feiras"),
+            "Produtos": ("secao_produtos", "Lista de produtos"),
+            "Produtos por feira": ("secao_produtos_feira", "Lista de associações")
+        }
+        if pagina in secoes_iniciais:
+            chave_secao, valor_inicial = secoes_iniciais[pagina]
+            st.session_state[chave_secao] = valor_inicial
+        st.session_state["pagina_anterior"] = pagina
 
     st.sidebar.divider()
 
