@@ -1861,7 +1861,7 @@ def calcular_totais_venda(itens, canal):
     else:
         valor_receber = total_praticado
 
-    return total_praticado, valor receber
+    return total_praticado, valor_receber
 
 # =====================================================
 # MÓDULO VENDAS
