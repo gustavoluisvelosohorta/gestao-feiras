@@ -561,7 +561,10 @@ def modulo_produtos():
                         st.error(
                             "Não foi possível atualizar o produto. "
                             "Verifique se o código já está sendo utilizado."
-                        )# =====================================================
+                        )
+
+
+# =====================================================
 # MÓDULO PRODUTOS POR FEIRA
 # =====================================================
 
@@ -764,9 +767,7 @@ def modulo_produtos_feira():
                     st.error(
                         "Não foi possível salvar a associação. "
                         "Verifique se o produto já está associado a esta feira."
-                    )
-
-    # -------------------------------------------------
+                    )    # -------------------------------------------------
     # LISTA DE ASSOCIAÇÕES
     # -------------------------------------------------
 
@@ -945,7 +946,10 @@ def modulo_produtos_feira():
                     st.error(
                         "Não foi possível atualizar a associação. "
                         "Confira os dados e tente novamente."
-                    )# =====================================================
+                    )
+
+
+# =====================================================
 # FUNÇÕES DE ESTOQUE
 # =====================================================
 
@@ -1006,14 +1010,24 @@ def nome_tipo_movimentacao(tipo):
 def modulo_estoque():
 
     if st.session_state.get("limpar_movimentacao_estoque", False):
+        # Limpa os campos da operação recém-registrada.
+        # Isso ocorre no início do novo ciclo, antes da criação dos widgets.
         for chave in [
+            "estoque_operacao",
             "estoque_produto",
+            "estoque_feira_envio",
+            "estoque_feira_retorno",
+            "estoque_feira_saida",
+            "estoque_feira_ajuste_entrada",
+            "estoque_feira_ajuste_saida",
             "estoque_quantidade",
             "estoque_data",
             "estoque_observacoes"
         ]:
             st.session_state.pop(chave, None)
 
+        # Após salvar, a tela inicial do módulo passa a ser a consulta de saldos.
+        st.session_state["secao_estoque"] = "Saldos de estoque"
         st.session_state.limpar_movimentacao_estoque = False
 
     mensagem = st.session_state.pop("mensagem_estoque", None)
@@ -1093,9 +1107,7 @@ def modulo_estoque():
         label_visibility="collapsed"
     )
 
-    st.divider()
-
-    # -------------------------------------------------
+    st.divider()    # -------------------------------------------------
     # SALDOS DE ESTOQUE
     # -------------------------------------------------
 
@@ -1457,6 +1469,7 @@ def modulo_estoque():
                     )
 
                     st.session_state.limpar_movimentacao_estoque = True
+                    st.session_state["secao_estoque"] = "Saldos de estoque"
 
                     st.rerun()
 
@@ -1465,9 +1478,7 @@ def modulo_estoque():
                         "Não foi possível registrar a movimentação. "
                         "Verifique o saldo disponível e os dados informados."
                     )
-                    st.caption(str(erro))
-
-    # -------------------------------------------------
+                    st.caption(str(erro))    # -------------------------------------------------
     # HISTÓRICO DE MOVIMENTAÇÕES
     # -------------------------------------------------
 
