@@ -1861,685 +1861,72 @@ def calcular_totais_venda(itens, canal):
     else:
         valor_receber = total_praticado
 
-    return total_praticado, valor_receberimport streamlit as st
-from supabase import create_client
-from datetime import date, datetime, time
+    return total_praticado, valor receber
 
 # =====================================================
-# CONFIGURAÇÃO GERAL
+# MÓDULO VENDAS
 # =====================================================
 
-st.set_page_config(
-    page_title="Gestão de Clientes",
-    page_icon="📊",
-    layout="wide"
-)
+def atualizar_preco_venda():
+    """
+    Atualiza o preço praticado quando o usuário seleciona
+    outro produto. O preço pode continuar sendo editado manualmente.
+    """
+    associacao_id = st.session_state.get("venda_produto")
 
-# =====================================================
-# CONEXÃO COM SUPABASE
-# =====================================================
-
-if "supabase" not in st.session_state:
-    st.session_state.supabase = create_client(
-        st.secrets["supabase"]["url"],
-        st.secrets["supabase"]["key"]
+    precos = st.session_state.get(
+        "venda_precos_por_associacao",
+        {}
     )
 
-supabase = st.session_state.supabase
-
-if "usuario_email" not in st.session_state:
-    st.session_state.usuario_email = None
-
-
-# =====================================================
-# FUNÇÕES AUXILIARES
-# =====================================================
-
-def buscar_feiras():
-    resposta = (
-        supabase.table("feiras")
-        .select("*")
-        .order("data_inicio", desc=True)
-        .execute()
-    )
-    return resposta.data
+    if associacao_id in precos:
+        st.session_state["venda_preco_praticado"] = float(
+            precos[associacao_id]
+        )
 
 
-def buscar_produtos():
-    resposta = (
-        supabase.table("produtos")
-        .select("*")
-        .order("nome")
-        .execute()
-    )
-    return resposta.data
+def modulo_vendas():
 
+    if "venda_itens_rascunho" not in st.session_state:
+        st.session_state.venda_itens_rascunho = []
 
-def formatar_data(valor):
-    if not valor:
-        return "Não informada"
-    return date.fromisoformat(valor).strftime("%d/%m/%Y")
+    # Reinicia a quantidade antes da criação do widget.
+    # Isso evita erro do Streamlit ao alterar o estado
+    # de um campo depois que ele já foi exibido.
+    if st.session_state.pop("resetar_quantidade_venda", False):
+        st.session_state["venda_quantidade"] = 1
 
-
-def formatar_moeda(valor):
-    return (
-        f"R$ {float(valor or 0):,.2f}"
-        .replace(",", "X")
-        .replace(".", ",")
-        .replace("X", ".")
+    # Mensagem de confirmação da inclusão de um produto.
+    mensagem_item = st.session_state.pop(
+        "mensagem_item_venda",
+        None
     )
 
+    if st.session_state.get("limpar_venda", False):
+        st.session_state.venda_itens_rascunho = []
 
-# =====================================================
-# LOGIN
-# =====================================================
-
-def tela_login():
-    st.title("Gestão de Clientes")
-    st.caption("Gestão simples, organizada e integrada.")
-    st.divider()
-
-    with st.container(border=True):
-        st.subheader("Acesso ao sistema")
-
-        with st.form("form_login"):
-            email = st.text_input("E-mail")
-            senha = st.text_input("Senha", type="password")
-            entrar = st.form_submit_button(
-                "Entrar",
-                use_container_width=True
-            )
-
-        if entrar:
-            if not email or not senha:
-                st.warning("Informe o e-mail e a senha.")
-            else:
-                try:
-                    resposta = supabase.auth.sign_in_with_password({
-                        "email": email,
-                        "password": senha
-                    })
-                    st.session_state.usuario_email = resposta.user.email
-                    st.rerun()
-                except Exception:
-                    st.error(
-                        "Não foi possível entrar. Confira o e-mail e a senha."
-                    )
-
-
-# =====================================================
-# MÓDULO CLIENTES
-# =====================================================
-
-def modulo_feiras():
-
-    secoes_antigas = {
-        "Lista de feiras": "Lista de clientes",
-        "Nova feira": "Novo cliente",
-        "Editar feira": "Editar cliente"
-    }
-
-    secao_atual = st.session_state.get("secao_feiras")
-    if secao_atual in secoes_antigas:
-        st.session_state["secao_feiras"] = secoes_antigas[secao_atual]
-
-    if st.session_state.get("limpar_nova_feira", False):
         for chave in [
-            "nova_nome", "nova_local", "nova_inicio",
-            "nova_fim", "nova_informar_fim", "nova_observacoes"
-        ]:
-            st.session_state.pop(chave, None)
-        st.session_state.limpar_nova_feira = False
-
-    if st.session_state.get("ir_lista_feiras", False):
-        st.session_state["secao_feiras"] = "Lista de clientes"
-        st.session_state.ir_lista_feiras = False
-
-    mensagem = st.session_state.pop("mensagem_feiras", None)
-
-    st.title("Clientes")
-    st.caption(
-        "Cadastre e acompanhe pessoas, empresas, restaurantes, "
-        "eventos e outros clientes."
-    )
-
-    if mensagem:
-        st.success(mensagem)
-
-    try:
-        feiras = buscar_feiras()
-    except Exception as erro:
-        st.error(f"Não foi possível carregar os clientes: {erro}")
-        return
-
-    hoje = date.today()
-    total_feiras = len(feiras)
-    feiras_futuras = sum(
-        1 for feira in feiras
-        if date.fromisoformat(feira["data_inicio"]) >= hoje
-    )
-
-    col1, col2 = st.columns(2)
-    col1.metric("Total de clientes cadastrados", total_feiras)
-    col2.metric("Clientes com início futuro", feiras_futuras)
-
-    st.divider()
-
-    secao = st.radio(
-        "Área de trabalho",
-        ["Lista de clientes", "Novo cliente", "Editar cliente"],
-        horizontal=True,
-        key="secao_feiras",
-        label_visibility="collapsed"
-    )
-
-    st.divider()
-
-    if secao == "Novo cliente":
-        st.subheader("Cadastrar novo cliente")
-
-        nome = st.text_input(
-            "Nome do cliente *",
-            placeholder="Ex.: Mano Down - TJ Raja",
-            key="nova_nome"
-        )
-
-        local = st.text_input(
-            "Local",
-            placeholder="Ex.: Tribunal de Justiça - Raja Gabaglia",
-            key="nova_local"
-        )
-
-        col_inicio, col_fim, col_opcao = st.columns([1, 1, 1.2])
-
-        with col_inicio:
-            data_inicio = st.date_input(
-                "Data de início *",
-                value=date.today(),
-                format="DD/MM/YYYY",
-                key="nova_inicio"
-            )
-
-        with col_opcao:
-            informar_fim = st.checkbox(
-                "Informar data de término",
-                key="nova_informar_fim"
-            )
-
-        with col_fim:
-            data_fim_input = st.date_input(
-                "Data de término",
-                value=data_inicio,
-                format="DD/MM/YYYY",
-                key="nova_fim",
-                disabled=not informar_fim
-            )
-            data_fim = data_fim_input if informar_fim else None
-
-        observacoes = st.text_area(
-            "Observações",
-            placeholder=(
-                "Endereço completo, referências de localização "
-                "ou outras informações..."
-            ),
-            key="nova_observacoes"
-        )
-
-        st.caption("* Campos obrigatórios")
-
-        if st.button(
-            "Salvar cliente",
-            type="primary",
-            use_container_width=True
-        ):
-            if not nome.strip():
-                st.warning("Informe o nome do cliente.")
-            elif data_fim and data_fim < data_inicio:
-                st.warning(
-                    "A data de término não pode ser anterior à data de início."
-                )
-            else:
-                dados = {
-                    "nome": nome.strip(),
-                    "local": local.strip() or None,
-                    "data_inicio": data_inicio.isoformat(),
-                    "data_fim": data_fim.isoformat() if data_fim else None,
-                    "observacoes": observacoes.strip() or None
-                }
-
-                try:
-                    supabase.table("feiras").insert(dados).execute()
-                    st.session_state.mensagem_feiras = (
-                        "Cliente cadastrado com sucesso!"
-                    )
-                    st.session_state.limpar_nova_feira = True
-                    st.session_state.ir_lista_feiras = True
-                    st.rerun()
-                except Exception as erro:
-                    st.error(f"Erro ao cadastrar o cliente: {erro}")
-
-    elif secao == "Lista de clientes":
-        st.subheader("Clientes cadastrados")
-
-        if not feiras:
-            st.info("Nenhum cliente cadastrado até o momento.")
-        else:
-            busca = st.text_input(
-                "Buscar cliente",
-                placeholder="Digite o nome ou local..."
-            )
-
-            feiras_filtradas = [
-                feira for feira in feiras
-                if busca.lower() in (
-                    (feira.get("nome") or "") + " " +
-                    (feira.get("local") or "") + " " +
-                    (feira.get("observacoes") or "")
-                ).lower()
-            ]
-
-            st.caption(
-                f"{len(feiras_filtradas)} cliente(s) encontrado(s)"
-            )
-
-            for feira in feiras_filtradas:
-                with st.container(border=True):
-                    st.markdown(f"**{feira['nome']}**")
-                    col_local, col_inicio, col_fim = st.columns(3)
-
-                    col_local.caption("Local")
-                    col_local.write(feira.get("local") or "Não informado")
-
-                    col_inicio.caption("Início")
-                    col_inicio.write(formatar_data(feira["data_inicio"]))
-
-                    col_fim.caption("Término")
-                    col_fim.write(formatar_data(feira.get("data_fim")))
-
-                    if feira.get("observacoes"):
-                        st.caption(feira["observacoes"])
-
-    elif secao == "Editar cliente":
-        st.subheader("Editar informações do cliente")
-
-        if not feiras:
-            st.info("Cadastre um cliente para habilitar a edição.")
-        else:
-            feira_por_id = {feira["id"]: feira for feira in feiras}
-
-            feira_id = st.selectbox(
-                "Selecione o cliente",
-                options=list(feira_por_id.keys()),
-                format_func=lambda item_id: feira_por_id[item_id]["nome"]
-            )
-
-            feira = feira_por_id[feira_id]
-            chave = str(feira_id)
-
-            nome_editado = st.text_input(
-                "Nome do cliente *",
-                value=feira["nome"],
-                key=f"editar_nome_{chave}"
-            )
-
-            local_editado = st.text_input(
-                "Local",
-                value=feira.get("local") or "",
-                key=f"editar_local_{chave}"
-            )
-
-            col_inicio, col_fim, col_opcao = st.columns([1, 1, 1.2])
-
-            with col_inicio:
-                inicio_editado = st.date_input(
-                    "Data de início *",
-                    value=date.fromisoformat(feira["data_inicio"]),
-                    format="DD/MM/YYYY",
-                    key=f"editar_inicio_{chave}"
-                )
-
-            with col_opcao:
-                possui_fim = st.checkbox(
-                    "Informar data de término",
-                    value=bool(feira.get("data_fim")),
-                    key=f"editar_possui_fim_{chave}"
-                )
-
-            with col_fim:
-                fim_existente = feira.get("data_fim")
-
-                fim_input = st.date_input(
-                    "Data de término",
-                    value=(
-                        date.fromisoformat(fim_existente)
-                        if fim_existente
-                        else date.fromisoformat(feira["data_inicio"])
-                    ),
-                    format="DD/MM/YYYY",
-                    key=f"editar_fim_{chave}",
-                    disabled=not possui_fim
-                )
-
-                fim_editado = fim_input if possui_fim else None
-
-            observacoes_editadas = st.text_area(
-                "Observações",
-                value=feira.get("observacoes") or "",
-                key=f"editar_observacoes_{chave}"
-            )
-
-            st.caption("* Campos obrigatórios")
-
-            if st.button(
-                "Salvar alterações",
-                type="primary",
-                use_container_width=True
-            ):
-                if not nome_editado.strip():
-                    st.warning("Informe o nome do cliente.")
-                elif fim_editado and fim_editado < inicio_editado:
-                    st.warning(
-                        "A data de término não pode ser anterior à data de início."
-                    )
-                else:
-                    dados_atualizados = {
-                        "nome": nome_editado.strip(),
-                        "local": local_editado.strip() or None,
-                        "data_inicio": inicio_editado.isoformat(),
-                        "data_fim": (
-                            fim_editado.isoformat() if fim_editado else None
-                        ),
-                        "observacoes": observacoes_editadas.strip() or None
-                    }
-
-                    try:
-                        (
-                            supabase.table("feiras")
-                            .update(dados_atualizados)
-                            .eq("id", feira_id)
-                            .execute()
-                        )
-
-                        st.session_state.mensagem_feiras = (
-                            "Alterações salvas com sucesso!"
-                        )
-                        st.session_state.ir_lista_feiras = True
-                        st.rerun()
-
-                    except Exception as erro:
-                        st.error(f"Erro ao atualizar o cliente: {erro}")
-
-
-# =====================================================
-# MÓDULO PRODUTOS
-# =====================================================
-
-def modulo_produtos():
-
-    if st.session_state.get("limpar_novo_produto", False):
-        for chave in [
-            "novo_produto_codigo", "novo_produto_nome",
-            "novo_produto_descricao", "novo_produto_ativo"
+            "venda_observacoes",
+            "venda_data",
+            "venda_hora",
+            "venda_forma_pagamento",
+            "venda_cliente",
+            "venda_produto",
+            "venda_quantidade",
+            "venda_preco_praticado",
+            "venda_preco_associacao_anterior",
+            "venda_precos_por_associacao"
         ]:
             st.session_state.pop(chave, None)
 
-        st.session_state.limpar_novo_produto = False
+        st.session_state.limpar_venda = False
 
-    if st.session_state.get("ir_lista_produtos", False):
-        st.session_state["secao_produtos"] = "Lista de produtos"
-        st.session_state.ir_lista_produtos = False
+    mensagem = st.session_state.pop("mensagem_vendas", None)
 
-    mensagem = st.session_state.pop("mensagem_produtos", None)
-
-    st.title("Produtos")
+    st.title("Vendas")
     st.caption(
-        "Cadastre e organize os produtos comercializados para seus clientes."
-    )
-
-    if mensagem:
-        st.success(mensagem)
-
-    try:
-        produtos = buscar_produtos()
-    except Exception as erro:
-        st.error(f"Não foi possível carregar os produtos: {erro}")
-        return
-
-    total_produtos = len(produtos)
-    produtos_ativos = sum(1 for p in produtos if p.get("ativo", True))
-    produtos_inativos = total_produtos - produtos_ativos
-
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Total de produtos", total_produtos)
-    col2.metric("Produtos ativos", produtos_ativos)
-    col3.metric("Produtos inativos", produtos_inativos)
-
-    st.divider()
-
-    secao = st.radio(
-        "Área de trabalho",
-        ["Lista de produtos", "Novo produto", "Editar produto"],
-        horizontal=True,
-        key="secao_produtos",
-        label_visibility="collapsed"
-    )
-
-    st.divider()
-
-    if secao == "Novo produto":
-        st.subheader("Cadastrar novo produto")
-
-        codigo = st.text_input(
-            "Código",
-            placeholder="Ex.: ST001",
-            key="novo_produto_codigo"
-        )
-
-        nome = st.text_input(
-            "Nome do produto *",
-            placeholder="Ex.: Painel Descoberta",
-            key="novo_produto_nome"
-        )
-
-        descricao = st.text_area(
-            "Descrição",
-            placeholder="Descreva brevemente o produto...",
-            key="novo_produto_descricao"
-        )
-
-        ativo = st.checkbox(
-            "Produto ativo",
-            value=True,
-            key="novo_produto_ativo"
-        )
-
-        st.caption("* Campos obrigatórios")
-
-        if st.button(
-            "Salvar produto",
-            type="primary",
-            use_container_width=True
-        ):
-            if not nome.strip():
-                st.warning("Informe o nome do produto.")
-            else:
-                dados = {
-                    "codigo": codigo.strip() or None,
-                    "nome": nome.strip(),
-                    "descricao": descricao.strip() or None,
-                    "ativo": ativo
-                }
-
-                try:
-                    supabase.table("produtos").insert(dados).execute()
-                    st.session_state.mensagem_produtos = (
-                        "Produto cadastrado com sucesso!"
-                    )
-                    st.session_state.limpar_novo_produto = True
-                    st.session_state.ir_lista_produtos = True
-                    st.rerun()
-                except Exception:
-                    st.error(
-                        "Não foi possível cadastrar o produto. "
-                        "Verifique se o código já está sendo utilizado."
-                    )
-
-    elif secao == "Lista de produtos":
-        st.subheader("Produtos cadastrados")
-
-        if not produtos:
-            st.info("Nenhum produto cadastrado até o momento.")
-        else:
-            busca = st.text_input(
-                "Buscar produto",
-                placeholder="Digite o nome, código ou descrição..."
-            )
-
-            produtos_filtrados = [
-                produto for produto in produtos
-                if busca.lower() in (
-                    (produto.get("nome") or "") + " " +
-                    (produto.get("codigo") or "") + " " +
-                    (produto.get("descricao") or "")
-                ).lower()
-            ]
-
-            st.caption(
-                f"{len(produtos_filtrados)} produto(s) encontrado(s)"
-            )
-
-            for produto in produtos_filtrados:
-                with st.container(border=True):
-                    col_info, col_status = st.columns([4, 1])
-
-                    with col_info:
-                        st.markdown(f"**{produto['nome']}**")
-
-                        if produto.get("codigo"):
-                            st.caption(f"Código: {produto['codigo']}")
-
-                        if produto.get("descricao"):
-                            st.write(produto["descricao"])
-
-                    with col_status:
-                        if produto.get("ativo", True):
-                            st.success("Ativo")
-                        else:
-                            st.caption("Inativo")
-
-    elif secao == "Editar produto":
-        st.subheader("Editar informações do produto")
-
-        if not produtos:
-            st.info("Cadastre um produto para habilitar a edição.")
-        else:
-            produto_por_id = {
-                produto["id"]: produto for produto in produtos
-            }
-
-            produto_id = st.selectbox(
-                "Selecione o produto",
-                options=list(produto_por_id.keys()),
-                format_func=lambda item_id: (
-                    produto_por_id[item_id]["nome"] +
-                    (
-                        f" ({produto_por_id[item_id]['codigo']})"
-                        if produto_por_id[item_id].get("codigo")
-                        else ""
-                    )
-                )
-            )
-
-            produto = produto_por_id[produto_id]
-            chave = str(produto_id)
-
-            codigo_editado = st.text_input(
-                "Código",
-                value=produto.get("codigo") or "",
-                key=f"editar_produto_codigo_{chave}"
-            )
-
-            nome_editado = st.text_input(
-                "Nome do produto *",
-                value=produto["nome"],
-                key=f"editar_produto_nome_{chave}"
-            )
-
-            descricao_editada = st.text_area(
-                "Descrição",
-                value=produto.get("descricao") or "",
-                key=f"editar_produto_descricao_{chave}"
-            )
-
-            ativo_editado = st.checkbox(
-                "Produto ativo",
-                value=produto.get("ativo", True),
-                key=f"editar_produto_ativo_{chave}"
-            )
-
-            st.caption("* Campos obrigatórios")
-
-            if st.button(
-                "Salvar alterações",
-                type="primary",
-                use_container_width=True
-            ):
-                if not nome_editado.strip():
-                    st.warning("Informe o nome do produto.")
-                else:
-                    dados_atualizados = {
-                        "codigo": codigo_editado.strip() or None,
-                        "nome": nome_editado.strip(),
-                        "descricao": descricao_editada.strip() or None,
-                        "ativo": ativo_editado
-                    }
-
-                    try:
-                        (
-                            supabase.table("produtos")
-                            .update(dados_atualizados)
-                            .eq("id", produto_id)
-                            .execute()
-                        )
-
-                        st.session_state.mensagem_produtos = (
-                            "Alterações do produto salvas com sucesso!"
-                        )
-                        st.session_state.ir_lista_produtos = True
-                        st.rerun()
-
-                    except Exception:
-                        st.error(
-                            "Não foi possível atualizar o produto. "
-                            "Verifique se o código já está sendo utilizado."
-                        )
-
-
-# =====================================================
-# MÓDULO PRODUTOS POR CLIENTE
-# =====================================================
-
-def modulo_produtos_feira():
-
-    if st.session_state.get("limpar_nova_associacao", False):
-        for chave in [
-            "pf_nova_feira", "pf_novo_produto", "pf_valor_base",
-            "pf_percentual", "pf_preco_publico", "pf_quantidade",
-            "pf_observacoes"
-        ]:
-            st.session_state.pop(chave, None)
-
-        st.session_state.limpar_nova_associacao = False
-
-    if st.session_state.get("ir_lista_associacoes", False):
-        st.session_state["secao_produtos_feira"] = "Lista de associações"
-        st.session_state.ir_lista_associacoes = False
-
-    mensagem = st.session_state.pop("mensagem_produtos_feira", None)
-
-    st.title("Produtos por cliente")
-    st.caption(
-        "Defina os produtos, preços e quantidades destinados a cada cliente."
+        "Registre vendas individuais ou consolidadas e acompanhe "
+        "os valores e as movimentações de estoque."
     )
 
     if mensagem:
@@ -2556,6 +1943,9 @@ def modulo_produtos_feira():
             .data
         )
 
+        vendas = buscar_vendas()
+        itens_venda = buscar_itens_venda()
+
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
         return
@@ -2564,1164 +1954,810 @@ def modulo_produtos_feira():
     produtos_por_id = {p["id"]: p for p in produtos}
     associacoes_por_id = {a["id"]: a for a in associacoes}
 
-    feiras_ordenadas = sorted(
-        feiras,
-        key=lambda f: f["data_inicio"],
-        reverse=True
+    itens_por_venda = {}
+
+    for item in itens_venda:
+        venda_id = item["venda_id"]
+        itens_por_venda.setdefault(venda_id, []).append(item)
+
+    vendas_ativas = sum(
+        1 for venda in vendas
+        if venda.get("status") == "ATIVA"
     )
 
-    col1, col2 = st.columns(2)
-    col1.metric("Associações cadastradas", len(associacoes))
-
-    col2.metric(
-        "Clientes com produtos",
-        len(set(a["feira_id"] for a in associacoes))
+    vendas_canceladas = sum(
+        1 for venda in vendas
+        if venda.get("status") == "CANCELADA"
     )
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Vendas registradas", len(vendas))
+    col2.metric("Vendas ativas", vendas_ativas)
+    col3.metric("Vendas canceladas", vendas_canceladas)
 
     st.divider()
 
     secao = st.radio(
         "Área de trabalho",
-        [
-            "Lista de associações",
-            "Nova associação",
-            "Editar associação"
-        ],
+        ["Lista de vendas", "Nova venda"],
         horizontal=True,
-        key="secao_produtos_feira",
+        key="secao_vendas",
         label_visibility="collapsed"
     )
 
     st.divider()
 
-    if secao == "Nova associação":
-        st.subheader("Associar produto a um cliente")
+    # -------------------------------------------------
+    # NOVA VENDA
+    # -------------------------------------------------
+
+    if secao == "Nova venda":
+        st.subheader("Registrar nova venda")
 
         if not feiras:
-            st.info("Cadastre um cliente antes de associar produtos.")
+            st.info("Cadastre um cliente antes de registrar vendas.")
             return
 
-        produtos_ativos = [
-            p for p in produtos if p.get("ativo", True)
-        ]
-
-        if not produtos_ativos:
-            st.info("Cadastre ou ative um produto antes de continuar.")
+        if not associacoes:
+            st.info(
+                "Associe produtos a um cliente antes de registrar vendas."
+            )
             return
 
-        feira_id = st.selectbox(
-            "Selecione o cliente *",
-            options=[f["id"] for f in feiras_ordenadas],
-            format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-            key="pf_nova_feira"
+        tipo_registro = st.radio(
+            "Modalidade do registro",
+            ["INDIVIDUAL", "CONSOLIDADO"],
+            format_func=nome_tipo_registro,
+            horizontal=True,
+            key="venda_tipo_registro"
         )
 
-        produtos_disponiveis = [
-            p for p in produtos_ativos
-            if not any(
-                a["feira_id"] == feira_id
-                and a["produto_id"] == p["id"]
-                for a in associacoes
+        if tipo_registro == "INDIVIDUAL":
+            st.caption(
+                "Registre uma compra específica. Você pode incluir "
+                "vários produtos na mesma venda."
             )
-        ]
-
-        if not produtos_disponiveis:
-            st.info(
-                "Todos os produtos ativos já estão associados a este cliente."
+        else:
+            st.caption(
+                "Registre um conjunto de vendas agrupadas. Informe "
+                "os totais de cada produto para uma mesma forma de pagamento."
             )
-            return
 
-        produto_id = st.selectbox(
-            "Selecione o produto *",
-            options=[p["id"] for p in produtos_disponiveis],
-            format_func=lambda item_id: (
-                produtos_por_id[item_id]["nome"] +
-                (
-                    f" ({produtos_por_id[item_id]['codigo']})"
-                    if produtos_por_id[item_id].get("codigo")
-                    else ""
-                )
-            ),
-            key="pf_novo_produto"
+        st.divider()
+
+        col_cliente, col_canal = st.columns(2)
+
+        with col_cliente:
+            cliente_id = st.selectbox(
+                "Cliente *",
+                options=[f["id"] for f in feiras],
+                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                key="venda_cliente"
+            )
+
+        with col_canal:
+            canal = st.selectbox(
+                "Canal da venda *",
+                options=["MANO_DOWN", "DIRETA"],
+                format_func=nome_canal_venda,
+                key="venda_canal"
+            )
+
+        # Ao trocar o cliente, limpa os itens do rascunho.
+        cliente_anterior = st.session_state.get(
+            "venda_cliente_anterior"
+        )
+
+        if cliente_anterior != cliente_id:
+            st.session_state.venda_itens_rascunho = []
+            st.session_state.venda_cliente_anterior = cliente_id
+
+        col_data, col_hora = st.columns(2)
+
+        with col_data:
+            data_venda = st.date_input(
+                "Data da venda *",
+                value=date.today(),
+                format="DD/MM/YYYY",
+                key="venda_data"
+            )
+
+        with col_hora:
+            hora_venda = st.time_input(
+                "Horário",
+                value=datetime.now().time().replace(
+                    second=0,
+                    microsecond=0
+                ),
+                key="venda_hora"
+            )
+
+        forma_pagamento = st.selectbox(
+            "Forma de pagamento",
+            [
+                "Pix",
+                "Dinheiro",
+                "Cartão de débito",
+                "Cartão de crédito",
+                "Transferência bancária"
+            ],
+            key="venda_forma_pagamento"
         )
 
         st.divider()
-        st.markdown("**Valores e quantidade**")
+        st.markdown("**Produtos da venda**")
 
-        col_base, col_percentual = st.columns(2)
+        associacoes_cliente = [
+            a for a in associacoes
+            if a["feira_id"] == cliente_id
+            and produtos_por_id.get(
+                a["produto_id"], {}
+            ).get("ativo", True)
+        ]
 
-        with col_base:
-            valor_base = st.number_input(
-                "Valor-base unitário (R$) *",
-                min_value=0.0,
-                value=None,
-                placeholder="Ex.: 20,00",
-                step=0.50,
-                format="%.2f",
-                key="pf_valor_base"
+        if not associacoes_cliente:
+            st.warning(
+                "Este cliente ainda não possui produtos ativos associados."
+            )
+            return
+
+        opcoes_associacoes = {
+            a["id"]: a for a in associacoes_cliente
+        }
+
+        # Guarda os preços públicos de cada associação.
+        # O callback utiliza essa informação para atualizar
+        # o preço praticado quando outro produto é selecionado.
+        st.session_state["venda_precos_por_associacao"] = {
+            a["id"]: float(a["preco_venda_publico"])
+            for a in associacoes_cliente
+        }
+
+        # Se o cliente mudou e o produto anterior não pertence
+        # à lista atual, seleciona o primeiro produto disponível.
+        produto_atual = st.session_state.get("venda_produto")
+
+        if produto_atual not in opcoes_associacoes:
+            primeiro_id = list(opcoes_associacoes.keys())[0]
+
+            st.session_state["venda_produto"] = primeiro_id
+            st.session_state["venda_preco_praticado"] = float(
+                opcoes_associacoes[primeiro_id]["preco_venda_publico"]
             )
 
-        with col_percentual:
-            percentual = st.number_input(
-                "Percentual de acréscimo (%)",
-                min_value=0.0,
-                value=None,
-                placeholder="Ex.: 15,00",
-                step=1.0,
-                format="%.2f",
-                key="pf_percentual"
+        # Inicializa o preço caso ainda não exista.
+        produto_selecionado_id = st.session_state["venda_produto"]
+
+        if "venda_preco_praticado" not in st.session_state:
+            st.session_state["venda_preco_praticado"] = float(
+                opcoes_associacoes[produto_selecionado_id][
+                    "preco_venda_publico"
+                ]
             )
 
-        col_preco, col_quantidade = st.columns(2)
+        if "venda_quantidade" not in st.session_state:
+            st.session_state["venda_quantidade"] = 1
 
-        with col_preco:
-            preco_publico = st.number_input(
-                "Preço de venda ao público (R$) *",
-                min_value=0.0,
-                value=None,
-                placeholder="Ex.: 23,00",
-                step=0.50,
-                format="%.2f",
-                key="pf_preco_publico"
+        col_produto, col_quantidade = st.columns([2, 1])
+
+        with col_produto:
+            associacao_id = st.selectbox(
+                "Produto *",
+                options=list(opcoes_associacoes.keys()),
+                format_func=lambda item_id: (
+                    produtos_por_id[
+                        opcoes_associacoes[item_id]["produto_id"]
+                    ]["nome"]
+                ),
+                key="venda_produto",
+                on_change=atualizar_preco_venda
             )
+
+        associacao_selecionada = opcoes_associacoes[associacao_id]
 
         with col_quantidade:
             quantidade = st.number_input(
-                "Quantidade levada",
-                min_value=0,
-                value=None,
-                placeholder="Ex.: 10",
-                step=1,
-                key="pf_quantidade"
-            )
-
-        observacoes = st.text_area(
-            "Observações",
-            placeholder=(
-                "Informações específicas deste produto para este cliente..."
-            ),
-            key="pf_observacoes"
-        )
-
-        st.caption("* Campos obrigatórios")
-        st.caption(
-            "A quantidade levada fica registrada como informação inicial. "
-            "O saldo real será controlado no módulo Estoque."
-        )
-
-        if st.button(
-            "Salvar associação",
-            type="primary",
-            use_container_width=True
-        ):
-            if valor_base is None or valor_base <= 0:
-                st.warning("Informe um valor-base maior que zero.")
-            elif preco_publico is None or preco_publico <= 0:
-                st.warning("Informe um preço de venda maior que zero.")
-            else:
-                dados = {
-                    "feira_id": feira_id,
-                    "produto_id": produto_id,
-                    "valor_base_unitario": valor_base,
-                    "percentual_acrescimo": percentual,
-                    "preco_venda_publico": preco_publico,
-                    "quantidade_levada": int(quantidade or 0),
-                    "observacoes": observacoes.strip() or None
-                }
-
-                try:
-                    (
-                        supabase.table("produtos_feira")
-                        .insert(dados)
-                        .execute()
-                    )
-
-                    st.session_state.mensagem_produtos_feira = (
-                        "Produto associado ao cliente com sucesso!"
-                    )
-                    st.session_state.limpar_nova_associacao = True
-                    st.session_state.ir_lista_associacoes = True
-                    st.rerun()
-
-                except Exception:
-                    st.error(
-                        "Não foi possível salvar a associação. "
-                        "Verifique se o produto já está associado a este cliente."
-                    )
-
-    elif secao == "Lista de associações":
-        st.subheader("Produtos associados aos clientes")
-
-        if not associacoes:
-            st.info("Ainda não existem produtos associados aos clientes.")
-            return
-
-        opcoes_feiras = ["TODAS"] + [
-            f["id"] for f in feiras_ordenadas
-        ]
-
-        feira_filtro = st.selectbox(
-            "Filtrar por cliente",
-            options=opcoes_feiras,
-            format_func=lambda item_id: (
-                "Todos os clientes"
-                if item_id == "TODAS"
-                else feiras_por_id[item_id]["nome"]
-            )
-        )
-
-        associacoes_filtradas = [
-            a for a in associacoes
-            if feira_filtro == "TODAS"
-            or a["feira_id"] == feira_filtro
-        ]
-
-        busca = st.text_input(
-            "Buscar produto",
-            placeholder="Digite o nome do produto..."
-        )
-
-        if busca.strip():
-            associacoes_filtradas = [
-                a for a in associacoes_filtradas
-                if busca.lower() in (
-                    produtos_por_id.get(
-                        a["produto_id"], {}
-                    ).get("nome", "")
-                ).lower()
-            ]
-
-        st.caption(
-            f"{len(associacoes_filtradas)} associação(ões) encontrada(s)"
-        )
-
-        for associacao in associacoes_filtradas:
-            produto = produtos_por_id.get(
-                associacao["produto_id"], {}
-            )
-            feira = feiras_por_id.get(
-                associacao["feira_id"], {}
-            )
-
-            with st.container(border=True):
-                st.markdown(
-                    f"**{produto.get('nome', 'Produto não encontrado')}**"
-                )
-                st.caption(
-                    f"Cliente: {feira.get('nome', 'Não encontrado')}"
-                )
-
-                col_base, col_percentual, col_preco, col_qtd = st.columns(4)
-
-                col_base.caption("Valor-base")
-                col_base.write(
-                    formatar_moeda(associacao["valor_base_unitario"])
-                )
-
-                col_percentual.caption("Acréscimo")
-                percentual_lista = associacao.get("percentual_acrescimo")
-
-                col_percentual.write(
-                    f"{float(percentual_lista):.2f}%".replace(".", ",")
-                    if percentual_lista is not None
-                    else "Não informado"
-                )
-
-                col_preco.caption("Preço público")
-                col_preco.write(
-                    formatar_moeda(associacao["preco_venda_publico"])
-                )
-
-                col_qtd.caption("Quantidade levada")
-                col_qtd.write(associacao["quantidade_levada"])
-
-                if associacao.get("observacoes"):
-                    st.caption(associacao["observacoes"])
-
-    elif secao == "Editar associação":
-        st.subheader("Editar produto associado ao cliente")
-
-        if not associacoes:
-            st.info("Não existem associações disponíveis para edição.")
-            return
-
-        associacao_id = st.selectbox(
-            "Selecione a associação",
-            options=list(associacoes_por_id.keys()),
-            format_func=lambda item_id: (
-                produtos_por_id.get(
-                    associacoes_por_id[item_id]["produto_id"], {}
-                ).get("nome", "Produto") +
-                " — " +
-                feiras_por_id.get(
-                    associacoes_por_id[item_id]["feira_id"], {}
-                ).get("nome", "Cliente")
-            )
-        )
-
-        associacao = associacoes_por_id[associacao_id]
-        chave = str(associacao_id)
-
-        produto = produtos_por_id.get(
-            associacao["produto_id"], {}
-        )
-        feira = feiras_por_id.get(
-            associacao["feira_id"], {}
-        )
-
-        st.info(
-            f"Produto: **{produto.get('nome', '')}**  \n"
-            f"Cliente: **{feira.get('nome', '')}**"
-        )
-
-        valor_base_editado = st.number_input(
-            "Valor-base unitário (R$) *",
-            min_value=0.0,
-            value=float(associacao["valor_base_unitario"]),
-            step=0.50,
-            format="%.2f",
-            key=f"pf_editar_base_{chave}"
-        )
-
-        percentual_editado = st.number_input(
-            "Percentual de acréscimo (%)",
-            min_value=0.0,
-            value=float(associacao.get("percentual_acrescimo") or 0),
-            step=1.0,
-            format="%.2f",
-            key=f"pf_editar_percentual_{chave}"
-        )
-
-        preco_editado = st.number_input(
-            "Preço de venda ao público (R$) *",
-            min_value=0.0,
-            value=float(associacao["preco_venda_publico"]),
-            step=0.50,
-            format="%.2f",
-            key=f"pf_editar_preco_{chave}"
-        )
-
-        quantidade_editada = st.number_input(
-            "Quantidade levada",
-            min_value=0,
-            value=int(associacao["quantidade_levada"]),
-            step=1,
-            key=f"pf_editar_quantidade_{chave}"
-        )
-
-        observacoes_editadas = st.text_area(
-            "Observações",
-            value=associacao.get("observacoes") or "",
-            key=f"pf_editar_observacoes_{chave}"
-        )
-
-        st.caption("* Campos obrigatórios")
-        st.caption(
-            "A alteração desta quantidade não movimenta o estoque. "
-            "O saldo real será controlado no módulo Estoque."
-        )
-
-        if st.button(
-            "Salvar alterações",
-            type="primary",
-            use_container_width=True
-        ):
-            if valor_base_editado <= 0:
-                st.warning("Informe um valor-base maior que zero.")
-            elif preco_editado <= 0:
-                st.warning("Informe um preço de venda maior que zero.")
-            else:
-                dados_atualizados = {
-                    "valor_base_unitario": valor_base_editado,
-                    "percentual_acrescimo": percentual_editado,
-                    "preco_venda_publico": preco_editado,
-                    "quantidade_levada": int(quantidade_editada),
-                    "observacoes": observacoes_editadas.strip() or None
-                }
-
-                try:
-                    (
-                        supabase.table("produtos_feira")
-                        .update(dados_atualizados)
-                        .eq("id", associacao_id)
-                        .execute()
-                    )
-
-                    st.session_state.mensagem_produtos_feira = (
-                        "Alterações salvas com sucesso!"
-                    )
-                    st.session_state.ir_lista_associacoes = True
-                    st.rerun()
-
-                except Exception:
-                    st.error(
-                        "Não foi possível atualizar a associação. "
-                        "Confira os dados e tente novamente."
-                    )
-
-
-# =====================================================
-# FUNÇÕES DE ESTOQUE
-# =====================================================
-
-def buscar_movimentacoes_estoque():
-    resposta = (
-        supabase.table("movimentacoes_estoque")
-        .select("*")
-        .order("data_movimentacao", desc=True)
-        .execute()
-    )
-    return resposta.data
-
-
-def calcular_saldo_estoque(
-    movimentacoes,
-    produto_id,
-    local,
-    feira_id=None
-):
-    saldo = 0
-
-    for movimento in movimentacoes:
-        if movimento["produto_id"] != produto_id:
-            continue
-
-        if local == "CENTRAL":
-            if movimento["destino"] == "CENTRAL":
-                saldo += int(movimento["quantidade"])
-
-            if movimento["origem"] == "CENTRAL":
-                saldo -= int(movimento["quantidade"])
-
-        elif local == "FEIRA":
-            if movimento.get("feira_id") != feira_id:
-                continue
-
-            if movimento["destino"] == "FEIRA":
-                saldo += int(movimento["quantidade"])
-
-            if movimento["origem"] == "FEIRA":
-                saldo -= int(movimento["quantidade"])
-
-    return saldo
-
-
-def nome_tipo_movimentacao(tipo):
-    nomes = {
-        "ENTRADA": "Entrada no estoque central",
-        "ENVIO_FEIRA": "Envio para cliente",
-        "RETORNO_FEIRA": "Retorno ao estoque central",
-        "VENDA": "Venda",
-        "PERDA": "Perda",
-        "OUTRA_SAIDA": "Outra saída",
-        "AJUSTE_ENTRADA": "Ajuste de entrada",
-        "AJUSTE_SAIDA": "Ajuste de saída",
-        "ESTORNO_VENDA": "Estorno de venda"
-    }
-
-    return nomes.get(tipo, tipo)
-
-
-# =====================================================
-# MÓDULO ESTOQUE
-# =====================================================
-
-def modulo_estoque():
-
-    if st.session_state.get("limpar_movimentacao_estoque", False):
-        for chave in [
-            "estoque_operacao",
-            "estoque_produto",
-            "estoque_feira_envio",
-            "estoque_feira_retorno",
-            "estoque_feira_saida",
-            "estoque_feira_ajuste_entrada",
-            "estoque_feira_ajuste_saida",
-            "estoque_quantidade",
-            "estoque_data",
-            "estoque_observacoes"
-        ]:
-            st.session_state.pop(chave, None)
-
-        st.session_state["secao_estoque"] = "Saldos de estoque"
-        st.session_state.limpar_movimentacao_estoque = False
-
-    mensagem = st.session_state.pop("mensagem_estoque", None)
-
-    st.title("Estoque")
-    st.caption(
-        "Controle as entradas, os envios para clientes, os retornos "
-        "e as demais movimentações dos produtos."
-    )
-
-    if mensagem:
-        st.success(mensagem)
-
-    try:
-        produtos = buscar_produtos()
-        feiras = buscar_feiras()
-        movimentacoes = buscar_movimentacoes_estoque()
-
-    except Exception as erro:
-        st.error(f"Não foi possível carregar os dados do estoque: {erro}")
-        return
-
-    produtos_por_id = {p["id"]: p for p in produtos}
-    feiras_por_id = {f["id"]: f for f in feiras}
-
-    produtos_ativos = [
-        p for p in produtos if p.get("ativo", True)
-    ]
-
-    produtos_com_saldo = 0
-    unidades_central = 0
-
-    for produto in produtos:
-        saldo = calcular_saldo_estoque(
-            movimentacoes,
-            produto["id"],
-            "CENTRAL"
-        )
-
-        if saldo > 0:
-            produtos_com_saldo += 1
-
-        unidades_central += saldo
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Produtos cadastrados", len(produtos))
-    col2.metric("Produtos com saldo central", produtos_com_saldo)
-    col3.metric("Unidades no estoque central", unidades_central)
-
-    st.divider()
-
-    secao = st.radio(
-        "Área de trabalho",
-        [
-            "Saldos de estoque",
-            "Nova movimentação",
-            "Histórico de movimentações"
-        ],
-        horizontal=True,
-        key="secao_estoque",
-        label_visibility="collapsed"
-    )
-
-    st.divider()
-
-    if secao == "Saldos de estoque":
-
-        visualizacao_saldos = st.radio(
-            "Visualização dos saldos",
-            ["Estoque central", "Estoque por cliente"],
-            horizontal=True,
-            key="visualizacao_saldos_estoque",
-            label_visibility="collapsed"
-        )
-
-        st.divider()
-
-        if visualizacao_saldos == "Estoque central":
-            st.subheader("Estoque central")
-
-            busca = st.text_input(
-                "Buscar produto",
-                placeholder="Digite o nome do produto..."
-            )
-
-            produtos_filtrados = [
-                p for p in produtos
-                if busca.lower() in p["nome"].lower()
-            ]
-
-            if not produtos_filtrados:
-                st.info("Nenhum produto encontrado.")
-            else:
-                for produto in produtos_filtrados:
-                    saldo = calcular_saldo_estoque(
-                        movimentacoes,
-                        produto["id"],
-                        "CENTRAL"
-                    )
-
-                    with st.container(border=True):
-                        st.markdown(f"**{produto['nome']}**")
-
-                        col_saldo, col_status = st.columns(2)
-
-                        col_saldo.caption("Saldo no estoque central")
-                        col_saldo.write(f"{saldo} unidade(s)")
-
-                        col_status.caption("Situação")
-
-                        if saldo > 0:
-                            col_status.success("Com estoque")
-                        elif saldo == 0:
-                            col_status.info("Sem estoque")
-                        else:
-                            col_status.error(
-                                "Saldo negativo — verificar"
-                            )
-
-        else:
-            st.subheader("Estoque por cliente")
-
-            if not feiras:
-                st.info("Cadastre um cliente para consultar os saldos.")
-            else:
-                feira_consulta_id = st.selectbox(
-                    "Selecione o cliente",
-                    options=[f["id"] for f in feiras],
-                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                    key="estoque_feira_consulta"
-                )
-
-                produtos_com_movimento = [
-                    p for p in produtos
-                    if any(
-                        m.get("produto_id") == p["id"]
-                        and m.get("feira_id") == feira_consulta_id
-                        for m in movimentacoes
-                    )
-                ]
-
-                if not produtos_com_movimento:
-                    st.info(
-                        "Ainda não existem movimentações de estoque "
-                        "para este cliente."
-                    )
-                else:
-                    for produto in produtos_com_movimento:
-                        saldo = calcular_saldo_estoque(
-                            movimentacoes,
-                            produto["id"],
-                            "FEIRA",
-                            feira_consulta_id
-                        )
-
-                        with st.container(border=True):
-                            st.markdown(f"**{produto['nome']}**")
-                            st.caption(
-                                "Cliente: "
-                                + feiras_por_id[feira_consulta_id]["nome"]
-                            )
-
-                            col_saldo, col_status = st.columns(2)
-
-                            col_saldo.caption(
-                                "Saldo disponível no cliente"
-                            )
-                            col_saldo.write(f"{saldo} unidade(s)")
-
-                            col_status.caption("Situação")
-
-                            if saldo > 0:
-                                col_status.success("Com estoque")
-                            elif saldo == 0:
-                                col_status.info("Sem estoque")
-                            else:
-                                col_status.error(
-                                    "Saldo negativo — verificar"
-                                )
-
-    elif secao == "Nova movimentação":
-        st.subheader("Registrar movimentação")
-
-        if not produtos_ativos:
-            st.info(
-                "Cadastre ou ative um produto antes de movimentar o estoque."
-            )
-            return
-
-        operacao = st.selectbox(
-            "Tipo de operação",
-            [
-                "Entrada no estoque central",
-                "Enviar produtos para um cliente",
-                "Retornar produtos ao estoque central",
-                "Registrar perda ou outra saída",
-                "Ajuste de entrada",
-                "Ajuste de saída"
-            ],
-            key="estoque_operacao"
-        )
-
-        orientacoes_operacao = {
-            "Entrada no estoque central": (
-                "Registra produtos recebidos de fornecedores ou adquiridos "
-                "para compor o estoque central."
-            ),
-            "Enviar produtos para um cliente": (
-                "Transfere produtos do estoque central para o estoque de "
-                "um cliente. A quantidade informada será retirada do saldo "
-                "central e adicionada ao saldo do cliente."
-            ),
-            "Retornar produtos ao estoque central": (
-                "Registra a devolução de produtos de um cliente para o "
-                "estoque central. A quantidade será retirada do saldo "
-                "do cliente e adicionada ao central."
-            ),
-            "Registrar perda ou outra saída": (
-                "Registra produtos retirados do estoque por perda, avaria, "
-                "consumo ou outro motivo. Informe de qual local os produtos "
-                "serão retirados."
-            ),
-            "Ajuste de entrada": (
-                "Acrescenta unidades ao saldo do estoque central ou de "
-                "um cliente. Use para corrigir uma contagem ou registrar "
-                "uma entrada excepcional."
-            ),
-            "Ajuste de saída": (
-                "Reduz unidades do saldo do estoque central ou de um cliente. "
-                "Use para corrigir uma contagem ou registrar uma saída "
-                "excepcional."
-            )
-        }
-
-        st.info(orientacoes_operacao[operacao])
-
-        produto_id = st.selectbox(
-            "Produto *",
-            options=[p["id"] for p in produtos_ativos],
-            format_func=lambda item_id: produtos_por_id[item_id]["nome"],
-            key="estoque_produto"
-        )
-
-        feira_id = None
-        tipo = None
-        origem = None
-        destino = None
-
-        if operacao == "Entrada no estoque central":
-            tipo = "ENTRADA"
-            origem = "EXTERNO"
-            destino = "CENTRAL"
-
-        elif operacao == "Enviar produtos para um cliente":
-            tipo = "ENVIO_FEIRA"
-            origem = "CENTRAL"
-            destino = "FEIRA"
-
-            if not feiras:
-                st.warning(
-                    "Cadastre um cliente antes de registrar um envio."
-                )
-                return
-
-            feira_id = st.selectbox(
-                "Cliente de destino *",
-                options=[f["id"] for f in feiras],
-                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                key="estoque_feira_envio"
-            )
-
-            saldo_disponivel = calcular_saldo_estoque(
-                movimentacoes,
-                produto_id,
-                "CENTRAL"
-            )
-
-            st.caption(
-                f"Saldo atual no estoque central: "
-                f"{saldo_disponivel} unidade(s)"
-            )
-
-        elif operacao == "Retornar produtos ao estoque central":
-            tipo = "RETORNO_FEIRA"
-            origem = "FEIRA"
-            destino = "CENTRAL"
-
-            if not feiras:
-                st.warning(
-                    "Cadastre um cliente antes de registrar um retorno."
-                )
-                return
-
-            feira_id = st.selectbox(
-                "Cliente de origem *",
-                options=[f["id"] for f in feiras],
-                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                key="estoque_feira_retorno"
-            )
-
-            saldo_disponivel = calcular_saldo_estoque(
-                movimentacoes,
-                produto_id,
-                "FEIRA",
-                feira_id
-            )
-
-            st.caption(
-                f"Saldo atual deste produto no cliente: "
-                f"{saldo_disponivel} unidade(s)"
-            )
-
-        elif operacao == "Registrar perda ou outra saída":
-            tipo_saida = st.selectbox(
-                "Motivo da saída",
-                ["Perda", "Outra saída"]
-            )
-
-            tipo = (
-                "PERDA" if tipo_saida == "Perda"
-                else "OUTRA_SAIDA"
-            )
-
-            local_saida = st.radio(
-                "Local de origem",
-                ["Estoque central", "Estoque de um cliente"],
-                horizontal=True
-            )
-
-            if local_saida == "Estoque central":
-                origem = "CENTRAL"
-                destino = "EXTERNO"
-            else:
-                origem = "FEIRA"
-                destino = "EXTERNO"
-
-                if not feiras:
-                    st.warning(
-                        "Cadastre um cliente antes de registrar a saída."
-                    )
-                    return
-
-                feira_id = st.selectbox(
-                    "Cliente de origem *",
-                    options=[f["id"] for f in feiras],
-                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                    key="estoque_feira_saida"
-                )
-
-            saldo_disponivel = calcular_saldo_estoque(
-                movimentacoes,
-                produto_id,
-                "CENTRAL" if origem == "CENTRAL" else "FEIRA",
-                feira_id
-            )
-
-            st.caption(
-                f"Saldo disponível na origem: "
-                f"{saldo_disponivel} unidade(s)"
-            )
-
-        elif operacao == "Ajuste de entrada":
-            tipo = "AJUSTE_ENTRADA"
-            origem = "EXTERNO"
-
-            local_ajuste = st.radio(
-                "Local que receberá o ajuste",
-                ["Estoque central", "Estoque de um cliente"],
-                horizontal=True
-            )
-
-            if local_ajuste == "Estoque central":
-                destino = "CENTRAL"
-            else:
-                destino = "FEIRA"
-
-                if not feiras:
-                    st.warning(
-                        "Cadastre um cliente antes de registrar o ajuste."
-                    )
-                    return
-
-                feira_id = st.selectbox(
-                    "Cliente que receberá o ajuste *",
-                    options=[f["id"] for f in feiras],
-                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                    key="estoque_feira_ajuste_entrada"
-                )
-
-        elif operacao == "Ajuste de saída":
-            tipo = "AJUSTE_SAIDA"
-            destino = "EXTERNO"
-
-            local_ajuste = st.radio(
-                "Local de origem do ajuste",
-                ["Estoque central", "Estoque de um cliente"],
-                horizontal=True
-            )
-
-            if local_ajuste == "Estoque central":
-                origem = "CENTRAL"
-            else:
-                origem = "FEIRA"
-
-                if not feiras:
-                    st.warning(
-                        "Cadastre um cliente antes de registrar o ajuste."
-                    )
-                    return
-
-                feira_id = st.selectbox(
-                    "Cliente de origem *",
-                    options=[f["id"] for f in feiras],
-                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                    key="estoque_feira_ajuste_saida"
-                )
-
-        col_qtd, col_data = st.columns(2)
-
-        with col_qtd:
-            quantidade = st.number_input(
                 "Quantidade *",
                 min_value=1,
-                value=1,
                 step=1,
-                key="estoque_quantidade"
+                key="venda_quantidade"
             )
 
-        with col_data:
-            data_movimentacao = st.date_input(
-                "Data da movimentação",
-                value=date.today(),
-                format="DD/MM/YYYY",
-                key="estoque_data"
-            )
+        preco_publico = float(
+            associacao_selecionada["preco_venda_publico"]
+        )
 
-        observacoes = st.text_area(
-            "Observações",
-            placeholder=(
-                "Informações complementares sobre esta movimentação..."
-            ),
-            key="estoque_observacoes"
+        valor_base = float(
+            associacao_selecionada["valor_base_unitario"]
         )
 
         st.caption(
-            "As vendas e os estornos de vendas são registrados "
-            "automaticamente pelo sistema. Não é necessário lançá-los "
-            "manualmente aqui."
+            f"Preço público cadastrado: {formatar_moeda(preco_publico)}"
+        )
+
+        preco_praticado = st.number_input(
+            "Preço praticado por unidade (R$) *",
+            min_value=0.0,
+            step=0.50,
+            format="%.2f",
+            key="venda_preco_praticado"
+        )
+
+        st.caption(
+            "O valor-base e o preço público serão registrados "
+            "automaticamente conforme o cadastro do produto para este cliente. "
+            "Você pode alterar o preço praticado nesta venda."
         )
 
         if st.button(
-            "Registrar movimentação",
-            type="primary",
+            "Adicionar produto",
             use_container_width=True
         ):
             if quantidade <= 0:
                 st.warning("Informe uma quantidade maior que zero.")
+
+            elif preco_praticado < 0:
+                st.warning("O preço praticado não pode ser negativo.")
+
+            elif any(
+                item["produto_feira_id"] == associacao_id
+                for item in st.session_state.venda_itens_rascunho
+            ):
+                st.warning(
+                    "Este produto já foi adicionado. "
+                    "Remova o item anterior para incluí-lo novamente."
+                )
+
             else:
-                dados = {
-                    "produto_id": produto_id,
-                    "feira_id": feira_id,
-                    "tipo": tipo,
+                st.session_state.venda_itens_rascunho.append({
+                    "produto_feira_id": associacao_id,
+                    "feira_id": cliente_id,
                     "quantidade": int(quantidade),
-                    "data_movimentacao": datetime.combine(
-                        data_movimentacao,
-                        time.min
-                    ).isoformat(),
-                    "origem": origem,
-                    "destino": destino,
-                    "observacoes": observacoes.strip() or None
+                    "valor_base_unitario": valor_base,
+                    "preco_publico_unitario": preco_publico,
+                    "preco_praticado_unitario": float(preco_praticado)
+                })
+
+                # O reinício da quantidade será feito no início
+                # da próxima execução, antes da criação do widget.
+                st.session_state["resetar_quantidade_venda"] = True
+
+                st.session_state["mensagem_item_venda"] = (
+                    "Produto adicionado à venda com sucesso!"
+                )
+
+                st.rerun()
+
+        # -------------------------------------------------
+        # ITENS ADICIONADOS
+        # -------------------------------------------------
+
+        if mensagem_item:
+            st.success(mensagem_item)
+
+        if st.session_state.venda_itens_rascunho:
+            st.divider()
+            st.markdown("**Itens adicionados**")
+
+            total_praticado = 0.0
+            total_receber = 0.0
+
+            for indice, item in enumerate(
+                st.session_state.venda_itens_rascunho
+            ):
+                associacao = associacoes_por_id.get(
+                    item["produto_feira_id"],
+                    {}
+                )
+
+                produto = produtos_por_id.get(
+                    associacao.get("produto_id"),
+                    {}
+                )
+
+                nome_produto = produto.get(
+                    "nome",
+                    "Produto não encontrado"
+                )
+
+                subtotal = (
+                    item["quantidade"]
+                    * item["preco_praticado_unitario"]
+                )
+
+                if canal == "MANO_DOWN":
+                    valor_item_receber = (
+                        item["quantidade"]
+                        * item["valor_base_unitario"]
+                    )
+                else:
+                    valor_item_receber = subtotal
+
+                total_praticado += subtotal
+                total_receber += valor_item_receber
+
+                with st.container(border=True):
+                    col_info, col_remover = st.columns([5, 1])
+
+                    with col_info:
+                        st.markdown(f"**{nome_produto}**")
+                        st.caption(
+                            f"{item['quantidade']} unidade(s) × "
+                            f"{formatar_moeda(item['preco_praticado_unitario'])}"
+                        )
+                        st.write(
+                            f"Subtotal: {formatar_moeda(subtotal)}"
+                        )
+
+                    with col_remover:
+                        if st.button(
+                            "Remover",
+                            key=f"remover_item_venda_{indice}"
+                        ):
+                            st.session_state.venda_itens_rascunho.pop(
+                                indice
+                            )
+                            st.rerun()
+
+            st.divider()
+
+            col_total, col_receber = st.columns(2)
+
+            col_total.metric(
+                "Total pelos preços praticados",
+                formatar_moeda(total_praticado)
+            )
+
+            col_receber.metric(
+                "Valor a receber",
+                formatar_moeda(total_receber)
+            )
+
+            if canal == "MANO_DOWN":
+                st.caption(
+                    "No canal Mano Down, o valor a receber considera "
+                    "os valores-base dos produtos. A diferença entre "
+                    "o preço praticado e o valor-base corresponde "
+                    "ao acréscimo do Mano Down."
+                )
+
+        observacoes = st.text_area(
+            "Observações",
+            placeholder="Informações complementares sobre a venda...",
+            key="venda_observacoes"
+        )
+
+        st.caption("* Campos obrigatórios")
+
+        if st.button(
+            "Salvar venda",
+            type="primary",
+            use_container_width=True
+        ):
+            if not st.session_state.venda_itens_rascunho:
+                st.warning("Adicione pelo menos um produto à venda.")
+
+            else:
+                data_hora_venda = datetime.combine(
+                    data_venda,
+                    hora_venda
+                )
+
+                dados_venda = {
+                    "feira_id": cliente_id,
+                    "canal": canal,
+                    "tipo_registro": tipo_registro,
+                    "data_venda": data_hora_venda.isoformat(),
+                    "forma_pagamento": forma_pagamento,
+                    "observacoes": observacoes.strip() or None,
+                    "status": "ATIVA"
                 }
 
                 try:
-                    (
-                        supabase.table("movimentacoes_estoque")
-                        .insert(dados)
+                    resposta_venda = (
+                        supabase.table("vendas")
+                        .insert(dados_venda)
                         .execute()
                     )
 
-                    st.session_state.mensagem_estoque = (
-                        "Movimentação registrada com sucesso!"
+                    venda_criada = resposta_venda.data[0]
+                    venda_id = venda_criada["id"]
+
+                    dados_itens = []
+
+                    for item in st.session_state.venda_itens_rascunho:
+                        dados_itens.append({
+                            "venda_id": venda_id,
+                            "produto_feira_id": item["produto_feira_id"],
+                            "feira_id": cliente_id,
+                            "quantidade": item["quantidade"],
+                            "valor_base_unitario": item[
+                                "valor_base_unitario"
+                            ],
+                            "preco_publico_unitario": item[
+                                "preco_publico_unitario"
+                            ],
+                            "preco_praticado_unitario": item[
+                                "preco_praticado_unitario"
+                            ]
+                        })
+
+                    try:
+                        (
+                            supabase.table("itens_venda")
+                            .insert(dados_itens)
+                            .execute()
+                        )
+
+                    except Exception:
+                        try:
+                            (
+                                supabase.table("vendas")
+                                .delete()
+                                .eq("id", venda_id)
+                                .execute()
+                            )
+                        except Exception:
+                            st.error(
+                                "A venda foi criada, mas houve uma falha "
+                                "ao registrar seus itens. "
+                                f"Identificador da venda: {venda_id}"
+                            )
+                            return
+
+                        raise
+
+                    st.session_state.venda_itens_rascunho = []
+                    st.session_state.venda_cliente_anterior = None
+                    st.session_state.limpar_venda = True
+                    st.session_state.mensagem_vendas = (
+                        "Venda registrada com sucesso! "
+                        "O estoque do cliente foi atualizado automaticamente."
                     )
-                    st.session_state.limpar_movimentacao_estoque = True
+
                     st.rerun()
 
                 except Exception as erro:
                     st.error(
-                        "Não foi possível registrar a movimentação. "
-                        "Verifique o saldo disponível e os dados informados."
+                        "Não foi possível registrar a venda. "
+                        "Verifique os dados e o saldo disponível no estoque."
                     )
                     st.caption(str(erro))
 
-    elif secao == "Histórico de movimentações":
-        st.subheader("Histórico de movimentações")
+    # -------------------------------------------------
+    # LISTA DE VENDAS
+    # -------------------------------------------------
 
-        if not movimentacoes:
-            st.info("Nenhuma movimentação registrada até o momento.")
+    elif secao == "Lista de vendas":
+        st.subheader("Vendas registradas")
+
+        if not vendas:
+            st.info("Nenhuma venda registrada até o momento.")
             return
 
         col_filtro1, col_filtro2 = st.columns(2)
 
         with col_filtro1:
-            filtro_produto = st.selectbox(
-                "Filtrar por produto",
-                options=["TODOS"] + list(produtos_por_id.keys()),
+            filtro_cliente = st.selectbox(
+                "Filtrar por cliente",
+                options=["TODOS"] + list(feiras_por_id.keys()),
                 format_func=lambda item_id: (
-                    "Todos os produtos"
+                    "Todos os clientes"
                     if item_id == "TODOS"
-                    else produtos_por_id[item_id]["nome"]
+                    else feiras_por_id[item_id]["nome"]
                 )
             )
 
         with col_filtro2:
-            filtro_tipo = st.selectbox(
-                "Filtrar por operação",
-                options=[
-                    "TODAS",
-                    "ENTRADA",
-                    "ENVIO_FEIRA",
-                    "RETORNO_FEIRA",
-                    "VENDA",
-                    "PERDA",
-                    "OUTRA_SAIDA",
-                    "AJUSTE_ENTRADA",
-                    "AJUSTE_SAIDA",
-                    "ESTORNO_VENDA"
-                ],
-                format_func=lambda tipo: (
-                    "Todas as operações"
-                    if tipo == "TODAS"
-                    else nome_tipo_movimentacao(tipo)
-                )
+            filtro_status = st.selectbox(
+                "Filtrar por situação",
+                options=["TODAS", "ATIVA", "CANCELADA"],
+                format_func=lambda valor: {
+                    "TODAS": "Todas as situações",
+                    "ATIVA": "Ativas",
+                    "CANCELADA": "Canceladas"
+                }[valor]
             )
 
-        movimentacoes_filtradas = movimentacoes
-
-        if filtro_produto != "TODOS":
-            movimentacoes_filtradas = [
-                m for m in movimentacoes_filtradas
-                if m["produto_id"] == filtro_produto
-            ]
-
-        if filtro_tipo != "TODAS":
-            movimentacoes_filtradas = [
-                m for m in movimentacoes_filtradas
-                if m["tipo"] == filtro_tipo
-            ]
+        vendas_filtradas = [
+            venda for venda in vendas
+            if (
+                filtro_cliente == "TODOS"
+                or venda["feira_id"] == filtro_cliente
+            )
+            and (
+                filtro_status == "TODAS"
+                or venda.get("status") == filtro_status
+            )
+        ]
 
         st.caption(
-            f"{len(movimentacoes_filtradas)} movimentação(ões) encontrada(s)"
+            f"{len(vendas_filtradas)} venda(s) encontrada(s)"
         )
 
-        for movimento in movimentacoes_filtradas:
-            produto = produtos_por_id.get(
-                movimento["produto_id"], {}
+        for venda in vendas_filtradas:
+            venda_id = venda["id"]
+
+            cliente = feiras_por_id.get(
+                venda["feira_id"],
+                {}
             )
 
-            feira = feiras_por_id.get(
-                movimento.get("feira_id"), {}
+            itens = itens_por_venda.get(venda_id, [])
+
+            total_praticado, valor_receber = calcular_totais_venda(
+                itens,
+                venda["canal"]
             )
 
-            data_texto = "Data não informada"
-
-            if movimento.get("data_movimentacao"):
-                try:
-                    data_texto = datetime.fromisoformat(
-                        movimento["data_movimentacao"].replace(
-                            "Z", "+00:00"
-                        )
-                    ).strftime("%d/%m/%Y")
-                except Exception:
-                    data_texto = movimento["data_movimentacao"]
+            try:
+                data_texto = datetime.fromisoformat(
+                    venda["data_venda"].replace("Z", "+00:00")
+                ).strftime("%d/%m/%Y às %H:%M")
+            except Exception:
+                data_texto = venda.get(
+                    "data_venda",
+                    "Não informada"
+                )
 
             with st.container(border=True):
-                st.markdown(
-                    f"**{produto.get('nome', 'Produto não encontrado')}**"
-                )
+                col_titulo, col_status = st.columns([4, 1])
 
-                st.caption(
-                    nome_tipo_movimentacao(movimento["tipo"])
-                )
-
-                col_qtd, col_data, col_local = st.columns(3)
-
-                col_qtd.caption("Quantidade")
-                col_qtd.write(
-                    f"{movimento['quantidade']} unidade(s)"
-                )
-
-                col_data.caption("Data")
-                col_data.write(data_texto)
-
-                col_local.caption("Cliente / Local")
-
-                if movimento.get("feira_id"):
-                    col_local.write(
-                        feira.get("nome", "Cliente não encontrado")
+                with col_titulo:
+                    st.markdown(
+                        f"**{nome_tipo_registro(venda['tipo_registro'])}**"
                     )
-                else:
-                    col_local.write("Estoque central")
+                    st.caption(
+                        f"{cliente.get('nome', 'Cliente não encontrado')} "
+                        f"• {data_texto}"
+                    )
 
-                nomes_locais = {
-                    "CENTRAL": "Estoque central",
-                    "FEIRA": "Cliente",
-                    "EXTERNO": "Externo"
-                }
+                with col_status:
+                    if venda.get("status") == "ATIVA":
+                        st.success("Ativa")
+                    else:
+                        st.error("Cancelada")
 
-                origem_texto = nomes_locais.get(
-                    movimento.get("origem"),
-                    movimento.get("origem", "Não informado")
+                col_canal, col_pagamento, col_itens = st.columns(3)
+
+                col_canal.caption("Canal")
+                col_canal.write(nome_canal_venda(venda["canal"]))
+
+                col_pagamento.caption("Pagamento")
+                col_pagamento.write(
+                    venda.get("forma_pagamento") or "Não informada"
                 )
 
-                destino_texto = nomes_locais.get(
-                    movimento.get("destino"),
-                    movimento.get("destino", "Não informado")
+                col_itens.caption("Produtos")
+                col_itens.write(f"{len(itens)} item(ns)")
+
+                col_total, col_receber = st.columns(2)
+
+                col_total.metric(
+                    "Total pelos preços praticados",
+                    formatar_moeda(total_praticado)
                 )
 
-                st.caption(
-                    f"Origem: {origem_texto}  |  "
-                    f"Destino: {destino_texto}"
+                col_receber.metric(
+                    "Valor a receber",
+                    formatar_moeda(valor_receber)
                 )
 
-                if movimento.get("observacoes"):
-                    st.write(movimento["observacoes"])
+                with st.expander("Detalhes da venda"):
+                    if itens:
+                        for item in itens:
+                            associacao = associacoes_por_id.get(
+                                item["produto_feira_id"],
+                                {}
+                            )
+
+                            produto = produtos_por_id.get(
+                                associacao.get("produto_id"),
+                                {}
+                            )
+
+                            nome_produto = produto.get(
+                                "nome",
+                                "Produto não encontrado"
+                            )
+
+                            subtotal = (
+                                int(item["quantidade"])
+                                * float(item["preco_praticado_unitario"])
+                            )
+
+                            st.write(
+                                f"**{nome_produto}** — "
+                                f"{item['quantidade']} unidade(s) × "
+                                f"{formatar_moeda(item['preco_praticado_unitario'])} "
+                                f"= {formatar_moeda(subtotal)}"
+                            )
+                    else:
+                        st.info(
+                            "Esta venda não possui itens registrados."
+                        )
+
+                    if venda.get("observacoes"):
+                        st.caption(venda["observacoes"])
+
+                    if venda.get("status") == "CANCELADA":
+                        st.error(
+                            "Motivo do cancelamento: "
+                            + (
+                                venda.get("motivo_cancelamento")
+                                or "Não informado"
+                            )
+                        )
+
+                        if venda.get("data_cancelamento"):
+                            st.caption(
+                                "Data do cancelamento: "
+                                + str(venda["data_cancelamento"])
+                            )
+
+                if venda.get("status") == "ATIVA":
+                    with st.expander("Cancelar esta venda"):
+                        motivo = st.text_area(
+                            "Motivo do cancelamento *",
+                            key=f"motivo_cancelamento_{venda_id}",
+                            placeholder="Informe o motivo..."
+                        )
+
+                        if st.button(
+                            "Confirmar cancelamento",
+                            type="primary",
+                            key=f"cancelar_venda_{venda_id}",
+                            use_container_width=True
+                        ):
+                            if not motivo.strip():
+                                st.warning(
+                                    "Informe o motivo do cancelamento."
+                                )
+                            else:
+                                try:
+                                    supabase.rpc(
+                                        "cancelar_venda",
+                                        {
+                                            "p_venda_id": venda_id,
+                                            "p_motivo_cancelamento": motivo.strip()
+                                        }
+                                    ).execute()
+
+                                    st.session_state.mensagem_vendas = (
+                                        "Venda cancelada com sucesso. "
+                                        "O estoque foi atualizado pelo Supabase."
+                                    )
+
+                                    st.rerun()
+
+                                except Exception as erro:
+                                    st.error(
+                                        "Não foi possível cancelar a venda. "
+                                        "Verifique as regras do banco de dados."
+                                    )
+                                    st.caption(str(erro))
 
 
 # =====================================================
-# FUNÇÕES DE VENDAS
+# VISÃO GERAL
 # =====================================================
 
-def buscar_vendas():
-    resposta = (
-        supabase.table("vendas")
-        .select("*")
-        .order("data_venda", desc=True)
-        .execute()
-    )
-    return resposta.data
+def tela_inicio():
+    st.title("Visão geral")
+    st.write("Bem-vindo ao sistema de gestão de clientes.")
+    st.divider()
 
+    try:
+        feiras = buscar_feiras()
+        st.metric("Clientes cadastrados", len(feiras))
+    except Exception:
+        st.warning("Não foi possível carregar os indicadores.")
 
-def buscar_itens_venda():
-    resposta = (
-        supabase.table("itens_venda")
-        .select("*")
-        .execute()
-    )
-    return resposta.data
-
-
-def nome_tipo_registro(tipo):
-    return {
-        "INDIVIDUAL": "Venda individual",
-        "CONSOLIDADO": "Venda consolidada"
-    }.get(tipo, tipo)
-
-
-def nome_canal_venda(canal):
-    return {
-        "MANO_DOWN": "Mano Down",
-        "DIRETA": "Venda direta"
-    }.get(canal, canal)
-
-
-def calcular_totais_venda(itens, canal):
-    total_praticado = sum(
-        float(item.get("preco_praticado_unitario") or 0)
-        * int(item.get("quantidade") or 0)
-        for item in itens
+    st.info(
+        "Os indicadores de vendas e financeiro serão disponibilizados "
+        "conforme os módulos forem implementados."
     )
 
-    if canal == "MANO_DOWN":
-        valor_receber = sum(
-            float(item.get("valor_base_unitario") or 0)
-            * int(item.get("quantidade") or 0)
-            for item in itens
-        )
+
+# =====================================================
+# APLICATIVO PRINCIPAL
+# =====================================================
+
+def tela_principal():
+
+    st.sidebar.title("Gestão de Clientes")
+    st.sidebar.caption(st.session_state.usuario_email)
+    st.sidebar.divider()
+
+    pagina = st.sidebar.radio(
+        "Navegação",
+        [
+            "Visão geral",
+            "Clientes",
+            "Produtos",
+            "Produtos por cliente",
+            "Vendas",
+            "Estoque",
+            "Financeiro",
+            "Relatórios",
+            "Configurações"
+        ]
+    )
+
+    pagina_anterior = st.session_state.get("pagina_anterior")
+
+    if pagina != pagina_anterior:
+        secoes_iniciais = {
+            "Clientes": (
+                "secao_feiras",
+                "Lista de clientes"
+            ),
+            "Produtos": (
+                "secao_produtos",
+                "Lista de produtos"
+            ),
+            "Produtos por cliente": (
+                "secao_produtos_feira",
+                "Lista de associações"
+            ),
+            "Vendas": (
+                "secao_vendas",
+                "Lista de vendas"
+            ),
+            "Estoque": (
+                "secao_estoque",
+                "Saldos de estoque"
+            )
+        }
+
+        if pagina in secoes_iniciais:
+            chave_secao, valor_inicial = secoes_iniciais[pagina]
+            st.session_state[chave_secao] = valor_inicial
+
+        st.session_state["pagina_anterior"] = pagina
+
+    st.sidebar.divider()
+
+    if st.sidebar.button(
+        "Sair da conta",
+        use_container_width=True
+    ):
+        try:
+            supabase.auth.sign_out()
+        finally:
+            st.session_state.usuario_email = None
+            st.rerun()
+
+    if pagina == "Visão geral":
+        tela_inicio()
+
+    elif pagina == "Clientes":
+        modulo_feiras()
+
+    elif pagina == "Produtos":
+        modulo_produtos()
+
+    elif pagina == "Produtos por cliente":
+        modulo_produtos_feira()
+
+    elif pagina == "Vendas":
+        modulo_vendas()
+
+    elif pagina == "Estoque":
+        modulo_estoque()
+
     else:
-        valor_receber = total_praticado
+        st.title(pagina)
+        st.info(
+            "Este módulo será implementado nas próximas etapas."
+        )
 
-    return total_praticado, valor_receber
+
+# =====================================================
+# CONTROLE DE ACESSO
+# =====================================================
+
+if st.session_state.usuario_email is None:
+    tela_login()
+else:
+    tela_principal()
