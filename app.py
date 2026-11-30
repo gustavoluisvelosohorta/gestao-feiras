@@ -1,4 +1,3 @@
-
 import streamlit as st
 from supabase import create_client
 from datetime import date, datetime, time
@@ -8,7 +7,7 @@ from datetime import date, datetime, time
 # =====================================================
 
 st.set_page_config(
-    page_title="Gestão de Feiras",
+    page_title="Gestão de Clientes",
     page_icon="📊",
     layout="wide"
 )
@@ -68,7 +67,7 @@ def formatar_moeda(valor):
 # =====================================================
 
 def tela_login():
-    st.title("Gestão de Feiras")
+    st.title("Gestão de Clientes")
     st.caption("Gestão simples, organizada e integrada.")
     st.divider()
 
@@ -101,10 +100,19 @@ def tela_login():
 
 
 # =====================================================
-# MÓDULO FEIRAS
+# MÓDULO CLIENTES
 # =====================================================
 
 def modulo_feiras():
+
+    secoes_antigas = {
+        "Lista de feiras": "Lista de clientes",
+        "Nova feira": "Novo cliente",
+        "Editar feira": "Editar cliente"
+    }
+    secao_atual = st.session_state.get("secao_feiras")
+    if secao_atual in secoes_antigas:
+        st.session_state["secao_feiras"] = secoes_antigas[secao_atual]
 
     if st.session_state.get("limpar_nova_feira", False):
         for chave in [
@@ -115,13 +123,13 @@ def modulo_feiras():
         st.session_state.limpar_nova_feira = False
 
     if st.session_state.get("ir_lista_feiras", False):
-        st.session_state["secao_feiras"] = "Lista de feiras"
+        st.session_state["secao_feiras"] = "Lista de clientes"
         st.session_state.ir_lista_feiras = False
 
     mensagem = st.session_state.pop("mensagem_feiras", None)
 
-    st.title("Feiras")
-    st.caption("Cadastre e acompanhe os eventos e feiras comerciais.")
+    st.title("Clientes")
+    st.caption("Cadastre e acompanhe pessoas, empresas, restaurantes, eventos e outros clientes.")
 
     if mensagem:
         st.success(mensagem)
@@ -129,7 +137,7 @@ def modulo_feiras():
     try:
         feiras = buscar_feiras()
     except Exception as erro:
-        st.error(f"Não foi possível carregar as feiras: {erro}")
+        st.error(f"Não foi possível carregar os clientes: {erro}")
         return
 
     hoje = date.today()
@@ -140,14 +148,14 @@ def modulo_feiras():
     )
 
     col1, col2 = st.columns(2)
-    col1.metric("Total de feiras cadastradas", total_feiras)
-    col2.metric("Feiras futuras", feiras_futuras)
+    col1.metric("Total de clientes cadastrados", total_feiras)
+    col2.metric("Clientes com início futuro", feiras_futuras)
 
     st.divider()
 
     secao = st.radio(
         "Área de trabalho",
-        ["Lista de feiras", "Nova feira", "Editar feira"],
+        ["Lista de clientes", "Novo cliente", "Editar cliente"],
         horizontal=True,
         key="secao_feiras",
         label_visibility="collapsed"
@@ -155,12 +163,12 @@ def modulo_feiras():
 
     st.divider()
 
-    if secao == "Nova feira":
-        st.subheader("Cadastrar nova feira")
+    if secao == "Novo cliente":
+        st.subheader("Cadastrar novo cliente")
 
         nome = st.text_input(
-            "Nome da feira *",
-            placeholder="Ex.: Feira Mano Down - TJ Raja",
+            "Nome do cliente *",
+            placeholder="Ex.: Mano Down - TJ Raja",
             key="nova_nome"
         )
         local = st.text_input(
@@ -169,8 +177,9 @@ def modulo_feiras():
             key="nova_local"
         )
 
-        col_data, col_opcao = st.columns([1, 1])
-        with col_data:
+        col_inicio, col_fim, col_opcao = st.columns([1, 1, 1.2])
+
+        with col_inicio:
             data_inicio = st.date_input(
                 "Data de início *",
                 value=date.today(),
@@ -179,20 +188,20 @@ def modulo_feiras():
             )
 
         with col_opcao:
-            st.write("")
             informar_fim = st.checkbox(
                 "Informar data de término",
                 key="nova_informar_fim"
             )
-            if informar_fim:
-                data_fim = st.date_input(
-                    "Data de término",
-                    value=data_inicio,
-                    format="DD/MM/YYYY",
-                    key="nova_fim"
-                )
-            else:
-                data_fim = None
+
+        with col_fim:
+            data_fim_input = st.date_input(
+                "Data de término",
+                value=data_inicio,
+                format="DD/MM/YYYY",
+                key="nova_fim",
+                disabled=not informar_fim
+            )
+            data_fim = data_fim_input if informar_fim else None
 
         observacoes = st.text_area(
             "Observações",
@@ -202,9 +211,9 @@ def modulo_feiras():
 
         st.caption("* Campos obrigatórios")
 
-        if st.button("Salvar feira", type="primary", use_container_width=True):
+        if st.button("Salvar cliente", type="primary", use_container_width=True):
             if not nome.strip():
-                st.warning("Informe o nome da feira.")
+                st.warning("Informe o nome do cliente.")
             elif data_fim and data_fim < data_inicio:
                 st.warning(
                     "A data de término não pode ser anterior à data de início."
@@ -219,21 +228,21 @@ def modulo_feiras():
                 }
                 try:
                     supabase.table("feiras").insert(dados).execute()
-                    st.session_state.mensagem_feiras = "Feira cadastrada com sucesso!"
+                    st.session_state.mensagem_feiras = "Cliente cadastrado com sucesso!"
                     st.session_state.limpar_nova_feira = True
                     st.session_state.ir_lista_feiras = True
                     st.rerun()
                 except Exception as erro:
-                    st.error(f"Erro ao cadastrar a feira: {erro}")
+                    st.error(f"Erro ao cadastrar o cliente: {erro}")
 
-    elif secao == "Lista de feiras":
-        st.subheader("Feiras cadastradas")
+    elif secao == "Lista de clientes":
+        st.subheader("Clientes cadastrados")
 
         if not feiras:
-            st.info("Nenhuma feira cadastrada até o momento.")
+            st.info("Nenhum cliente cadastrado até o momento.")
         else:
             busca = st.text_input(
-                "Buscar feira",
+                "Buscar cliente",
                 placeholder="Digite o nome ou local..."
             )
             feiras_filtradas = [
@@ -245,7 +254,7 @@ def modulo_feiras():
                 ).lower()
             ]
 
-            st.caption(f"{len(feiras_filtradas)} feira(s) encontrada(s)")
+            st.caption(f"{len(feiras_filtradas)} cliente(s) encontrado(s)")
 
             for feira in feiras_filtradas:
                 with st.container(border=True):
@@ -262,16 +271,16 @@ def modulo_feiras():
                     if feira.get("observacoes"):
                         st.caption(feira["observacoes"])
 
-    elif secao == "Editar feira":
-        st.subheader("Editar informações da feira")
+    elif secao == "Editar cliente":
+        st.subheader("Editar informações do cliente")
 
         if not feiras:
-            st.info("Cadastre uma feira para habilitar a edição.")
+            st.info("Cadastre um cliente para habilitar a edição.")
         else:
             feira_por_id = {feira["id"]: feira for feira in feiras}
 
             feira_id = st.selectbox(
-                "Selecione a feira",
+                "Selecione o cliente",
                 options=list(feira_por_id.keys()),
                 format_func=lambda item_id: feira_por_id[item_id]["nome"]
             )
@@ -279,7 +288,7 @@ def modulo_feiras():
             chave = str(feira_id)
 
             nome_editado = st.text_input(
-                "Nome da feira *",
+                "Nome do cliente *",
                 value=feira["nome"],
                 key=f"editar_nome_{chave}"
             )
@@ -289,8 +298,9 @@ def modulo_feiras():
                 key=f"editar_local_{chave}"
             )
 
-            col_data, col_opcao = st.columns([1, 1])
-            with col_data:
+            col_inicio, col_fim, col_opcao = st.columns([1, 1, 1.2])
+
+            with col_inicio:
                 inicio_editado = st.date_input(
                     "Data de início *",
                     value=date.fromisoformat(feira["data_inicio"]),
@@ -299,26 +309,26 @@ def modulo_feiras():
                 )
 
             with col_opcao:
-                st.write("")
                 possui_fim = st.checkbox(
                     "Informar data de término",
                     value=bool(feira.get("data_fim")),
                     key=f"editar_possui_fim_{chave}"
                 )
-                if possui_fim:
-                    fim_existente = feira.get("data_fim")
-                    fim_editado = st.date_input(
-                        "Data de término",
-                        value=(
-                            date.fromisoformat(fim_existente)
-                            if fim_existente
-                            else date.fromisoformat(feira["data_inicio"])
-                        ),
-                        format="DD/MM/YYYY",
-                        key=f"editar_fim_{chave}"
-                    )
-                else:
-                    fim_editado = None
+
+            with col_fim:
+                fim_existente = feira.get("data_fim")
+                fim_input = st.date_input(
+                    "Data de término",
+                    value=(
+                        date.fromisoformat(fim_existente)
+                        if fim_existente
+                        else date.fromisoformat(feira["data_inicio"])
+                    ),
+                    format="DD/MM/YYYY",
+                    key=f"editar_fim_{chave}",
+                    disabled=not possui_fim
+                )
+                fim_editado = fim_input if possui_fim else None
 
             observacoes_editadas = st.text_area(
                 "Observações",
@@ -330,7 +340,7 @@ def modulo_feiras():
 
             if st.button("Salvar alterações", type="primary", use_container_width=True):
                 if not nome_editado.strip():
-                    st.warning("Informe o nome da feira.")
+                    st.warning("Informe o nome do cliente.")
                 elif fim_editado and fim_editado < inicio_editado:
                     st.warning(
                         "A data de término não pode ser anterior à data de início."
@@ -354,10 +364,7 @@ def modulo_feiras():
                         st.session_state.ir_lista_feiras = True
                         st.rerun()
                     except Exception as erro:
-                        st.error(f"Erro ao atualizar a feira: {erro}")
-
-
-# =====================================================
+                        st.error(f"Erro ao atualizar o cliente: {erro}")# =====================================================
 # MÓDULO PRODUTOS
 # =====================================================
 
@@ -378,7 +385,7 @@ def modulo_produtos():
     mensagem = st.session_state.pop("mensagem_produtos", None)
 
     st.title("Produtos")
-    st.caption("Cadastre e organize os produtos comercializados nas feiras.")
+    st.caption("Cadastre e organize os produtos comercializados para seus clientes.")
 
     if mensagem:
         st.success(mensagem)
@@ -565,11 +572,8 @@ def modulo_produtos():
                         st.error(
                             "Não foi possível atualizar o produto. "
                             "Verifique se o código já está sendo utilizado."
-                        )
-
-
-# =====================================================
-# MÓDULO PRODUTOS POR FEIRA
+                        )# =====================================================
+# MÓDULO PRODUTOS POR CLIENTE
 # =====================================================
 
 def modulo_produtos_feira():
@@ -589,8 +593,8 @@ def modulo_produtos_feira():
 
     mensagem = st.session_state.pop("mensagem_produtos_feira", None)
 
-    st.title("Produtos por feira")
-    st.caption("Defina os produtos, preços e quantidades destinados a cada feira.")
+    st.title("Produtos por cliente")
+    st.caption("Defina os produtos, preços e quantidades destinados a cada cliente.")
 
     if mensagem:
         st.success(mensagem)
@@ -621,7 +625,7 @@ def modulo_produtos_feira():
     col1, col2 = st.columns(2)
     col1.metric("Associações cadastradas", len(associacoes))
     col2.metric(
-        "Feiras com produtos",
+        "Clientes com produtos",
         len(set(a["feira_id"] for a in associacoes))
     )
 
@@ -642,10 +646,10 @@ def modulo_produtos_feira():
     # -------------------------------------------------
 
     if secao == "Nova associação":
-        st.subheader("Associar produto a uma feira")
+        st.subheader("Associar produto a um cliente")
 
         if not feiras:
-            st.info("Cadastre uma feira antes de associar produtos.")
+            st.info("Cadastre um cliente antes de associar produtos.")
             return
 
         produtos_ativos = [p for p in produtos if p.get("ativo", True)]
@@ -654,7 +658,7 @@ def modulo_produtos_feira():
             return
 
         feira_id = st.selectbox(
-            "Selecione a feira *",
+            "Selecione o cliente *",
             options=[f["id"] for f in feiras_ordenadas],
             format_func=lambda item_id: feiras_por_id[item_id]["nome"],
             key="pf_nova_feira"
@@ -669,7 +673,7 @@ def modulo_produtos_feira():
         ]
 
         if not produtos_disponiveis:
-            st.info("Todos os produtos ativos já estão associados a esta feira.")
+            st.info("Todos os produtos ativos já estão associados a este cliente.")
             return
 
         produto_id = st.selectbox(
@@ -734,7 +738,7 @@ def modulo_produtos_feira():
 
         observacoes = st.text_area(
             "Observações",
-            placeholder="Informações específicas deste produto nesta feira...",
+            placeholder="Informações específicas deste produto para este cliente...",
             key="pf_observacoes"
         )
 
@@ -762,7 +766,7 @@ def modulo_produtos_feira():
                 try:
                     supabase.table("produtos_feira").insert(dados).execute()
                     st.session_state.mensagem_produtos_feira = (
-                        "Produto associado à feira com sucesso!"
+                        "Produto associado ao cliente com sucesso!"
                     )
                     st.session_state.limpar_nova_associacao = True
                     st.session_state.ir_lista_associacoes = True
@@ -770,7 +774,7 @@ def modulo_produtos_feira():
                 except Exception as erro:
                     st.error(
                         "Não foi possível salvar a associação. "
-                        "Verifique se o produto já está associado a esta feira."
+                        "Verifique se o produto já está associado a este cliente."
                     )
 
     # -------------------------------------------------
@@ -778,19 +782,19 @@ def modulo_produtos_feira():
     # -------------------------------------------------
 
     elif secao == "Lista de associações":
-        st.subheader("Produtos associados às feiras")
+        st.subheader("Produtos associados aos clientes")
 
         if not associacoes:
-            st.info("Ainda não existem produtos associados às feiras.")
+            st.info("Ainda não existem produtos associados aos clientes.")
             return
 
         opcoes_feiras = ["TODAS"] + [f["id"] for f in feiras_ordenadas]
 
         feira_filtro = st.selectbox(
-            "Filtrar por feira",
+            "Filtrar por cliente",
             options=opcoes_feiras,
             format_func=lambda item_id: (
-                "Todas as feiras"
+                "Todos os clientes"
                 if item_id == "TODAS"
                 else feiras_por_id[item_id]["nome"]
             )
@@ -824,7 +828,7 @@ def modulo_produtos_feira():
 
             with st.container(border=True):
                 st.markdown(f"**{produto.get('nome', 'Produto não encontrado')}**")
-                st.caption(f"Feira: {feira.get('nome', 'Não encontrada')}")
+                st.caption(f"Cliente: {feira.get('nome', 'Não encontrado')}")
 
                 col_base, col_percentual, col_preco, col_qtd = st.columns(4)
                 col_base.caption("Valor-base")
@@ -849,7 +853,7 @@ def modulo_produtos_feira():
     # -------------------------------------------------
 
     elif secao == "Editar associação":
-        st.subheader("Editar produto associado à feira")
+        st.subheader("Editar produto associado ao cliente")
 
         if not associacoes:
             st.info("Não existem associações disponíveis para edição.")
@@ -865,7 +869,7 @@ def modulo_produtos_feira():
                 " — " +
                 feiras_por_id.get(
                     associacoes_por_id[item_id]["feira_id"], {}
-                ).get("nome", "Feira")
+                ).get("nome", "Cliente")
             )
         )
 
@@ -877,7 +881,7 @@ def modulo_produtos_feira():
 
         st.info(
             f"Produto: **{produto.get('nome', '')}**  \n"
-            f"Feira: **{feira.get('nome', '')}**"
+            f"Cliente: **{feira.get('nome', '')}**"
         )
 
         valor_base_editado = st.number_input(
@@ -952,10 +956,7 @@ def modulo_produtos_feira():
                     st.error(
                         "Não foi possível atualizar a associação. "
                         "Confira os dados e tente novamente."
-                    )
-
-
-# =====================================================
+                    )# =====================================================
 # FUNÇÕES DE ESTOQUE
 # =====================================================
 
@@ -997,7 +998,7 @@ def calcular_saldo_estoque(movimentacoes, produto_id, local, feira_id=None):
 def nome_tipo_movimentacao(tipo):
     nomes = {
         "ENTRADA": "Entrada no estoque central",
-        "ENVIO_FEIRA": "Envio para feira",
+        "ENVIO_FEIRA": "Envio para cliente",
         "RETORNO_FEIRA": "Retorno ao estoque central",
         "VENDA": "Venda",
         "PERDA": "Perda",
@@ -1040,7 +1041,7 @@ def modulo_estoque():
 
     st.title("Estoque")
     st.caption(
-        "Controle as entradas, os envios para feiras, os retornos "
+        "Controle as entradas, os envios para clientes, os retornos "
         "e as demais movimentações dos produtos."
     )
 
@@ -1121,89 +1122,47 @@ def modulo_estoque():
 
     if secao == "Saldos de estoque":
 
-        st.subheader("Estoque central")
-
-        busca = st.text_input(
-            "Buscar produto",
-            placeholder="Digite o nome do produto..."
+        visualizacao_saldos = st.radio(
+            "Visualização dos saldos",
+            ["Estoque central", "Estoque por cliente"],
+            horizontal=True,
+            key="visualizacao_saldos_estoque",
+            label_visibility="collapsed"
         )
 
-        produtos_filtrados = [
-            p for p in produtos
-            if busca.lower() in p["nome"].lower()
-        ]
-
-        if not produtos_filtrados:
-            st.info("Nenhum produto encontrado.")
-        else:
-            for produto in produtos_filtrados:
-
-                saldo = calcular_saldo_estoque(
-                    movimentacoes,
-                    produto["id"],
-                    "CENTRAL"
-                )
-
-                with st.container(border=True):
-                    st.markdown(f"**{produto['nome']}**")
-
-                    col_saldo, col_status = st.columns(2)
-
-                    col_saldo.caption("Saldo no estoque central")
-                    col_saldo.write(f"{saldo} unidade(s)")
-
-                    col_status.caption("Situação")
-
-                    if saldo > 0:
-                        col_status.success("Com estoque")
-                    elif saldo == 0:
-                        col_status.info("Sem estoque")
-                    else:
-                        col_status.error("Saldo negativo — verificar")
-
         st.divider()
-        st.subheader("Estoque por feira")
 
-        if not feiras:
-            st.info("Cadastre uma feira para consultar os saldos por evento.")
-        else:
-            feira_consulta_id = st.selectbox(
-                "Selecione a feira",
-                options=[f["id"] for f in feiras],
-                format_func=lambda item_id: feiras_por_id[item_id]["nome"],
-                key="estoque_feira_consulta"
+        if visualizacao_saldos == "Estoque central":
+
+            st.subheader("Estoque central")
+
+            busca = st.text_input(
+                "Buscar produto",
+                placeholder="Digite o nome do produto..."
             )
 
-            produtos_com_movimento = [
+            produtos_filtrados = [
                 p for p in produtos
-                if any(
-                    m.get("produto_id") == p["id"]
-                    and m.get("feira_id") == feira_consulta_id
-                    for m in movimentacoes
-                )
+                if busca.lower() in p["nome"].lower()
             ]
 
-            if not produtos_com_movimento:
-                st.info("Ainda não existem movimentações de estoque nesta feira.")
+            if not produtos_filtrados:
+                st.info("Nenhum produto encontrado.")
             else:
-                for produto in produtos_com_movimento:
+                for produto in produtos_filtrados:
 
                     saldo = calcular_saldo_estoque(
                         movimentacoes,
                         produto["id"],
-                        "FEIRA",
-                        feira_consulta_id
+                        "CENTRAL"
                     )
 
                     with st.container(border=True):
                         st.markdown(f"**{produto['nome']}**")
-                        st.caption(
-                            f"Feira: {feiras_por_id[feira_consulta_id]['nome']}"
-                        )
 
                         col_saldo, col_status = st.columns(2)
 
-                        col_saldo.caption("Saldo disponível na feira")
+                        col_saldo.caption("Saldo no estoque central")
                         col_saldo.write(f"{saldo} unidade(s)")
 
                         col_status.caption("Situação")
@@ -1214,6 +1173,61 @@ def modulo_estoque():
                             col_status.info("Sem estoque")
                         else:
                             col_status.error("Saldo negativo — verificar")
+
+        else:
+
+            st.subheader("Estoque por cliente")
+
+            if not feiras:
+                st.info("Cadastre um cliente para consultar os saldos.")
+            else:
+                feira_consulta_id = st.selectbox(
+                    "Selecione o cliente",
+                    options=[f["id"] for f in feiras],
+                    format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+                    key="estoque_feira_consulta"
+                )
+
+                produtos_com_movimento = [
+                    p for p in produtos
+                    if any(
+                        m.get("produto_id") == p["id"]
+                        and m.get("feira_id") == feira_consulta_id
+                        for m in movimentacoes
+                    )
+                ]
+
+                if not produtos_com_movimento:
+                    st.info("Ainda não existem movimentações de estoque para este cliente.")
+                else:
+                    for produto in produtos_com_movimento:
+
+                        saldo = calcular_saldo_estoque(
+                            movimentacoes,
+                            produto["id"],
+                            "FEIRA",
+                            feira_consulta_id
+                        )
+
+                        with st.container(border=True):
+                            st.markdown(f"**{produto['nome']}**")
+                            st.caption(
+                                f"Cliente: {feiras_por_id[feira_consulta_id]['nome']}"
+                            )
+
+                            col_saldo, col_status = st.columns(2)
+
+                            col_saldo.caption("Saldo disponível no cliente")
+                            col_saldo.write(f"{saldo} unidade(s)")
+
+                            col_status.caption("Situação")
+
+                            if saldo > 0:
+                                col_status.success("Com estoque")
+                            elif saldo == 0:
+                                col_status.info("Sem estoque")
+                            else:
+                                col_status.error("Saldo negativo — verificar")
 
     # -------------------------------------------------
     # NOVA MOVIMENTAÇÃO
@@ -1231,7 +1245,7 @@ def modulo_estoque():
             "Tipo de operação",
             [
                 "Entrada no estoque central",
-                "Enviar produtos para uma feira",
+                "Enviar produtos para um cliente",
                 "Retornar produtos ao estoque central",
                 "Registrar perda ou outra saída",
                 "Ajuste de entrada",
@@ -1246,25 +1260,25 @@ def modulo_estoque():
                 "Registra produtos recebidos de fornecedores ou adquiridos "
                 "para compor o estoque central."
             ),
-            "Enviar produtos para uma feira": (
-                "Transfere produtos do estoque central para o estoque de uma feira. "
+            "Enviar produtos para um cliente": (
+                "Transfere produtos do estoque central para o estoque de um cliente. "
                 "A quantidade informada será retirada do saldo central e adicionada "
-                "ao saldo do evento."
+                "ao saldo do cliente."
             ),
             "Retornar produtos ao estoque central": (
-                "Registra a devolução de produtos de uma feira para o estoque central. "
-                "A quantidade será retirada do saldo da feira e adicionada ao central."
+                "Registra a devolução de produtos de um cliente para o estoque central. "
+                "A quantidade será retirada do saldo do cliente e adicionada ao central."
             ),
             "Registrar perda ou outra saída": (
                 "Registra produtos retirados do estoque por perda, avaria, consumo "
                 "ou outro motivo. Informe de qual local os produtos serão retirados."
             ),
             "Ajuste de entrada": (
-                "Acrescenta unidades ao saldo do estoque central ou de uma feira. "
+                "Acrescenta unidades ao saldo do estoque central ou de um cliente. "
                 "Use para corrigir uma contagem ou registrar uma entrada excepcional."
             ),
             "Ajuste de saída": (
-                "Reduz unidades do saldo do estoque central ou de uma feira. "
+                "Reduz unidades do saldo do estoque central ou de um cliente. "
                 "Use para corrigir uma contagem ou registrar uma saída excepcional."
             )
         }
@@ -1288,17 +1302,17 @@ def modulo_estoque():
             origem = "EXTERNO"
             destino = "CENTRAL"
 
-        elif operacao == "Enviar produtos para uma feira":
+        elif operacao == "Enviar produtos para um cliente":
             tipo = "ENVIO_FEIRA"
             origem = "CENTRAL"
             destino = "FEIRA"
 
             if not feiras:
-                st.warning("Cadastre uma feira antes de registrar um envio.")
+                st.warning("Cadastre um cliente antes de registrar um envio.")
                 return
 
             feira_id = st.selectbox(
-                "Feira de destino *",
+                "Cliente de destino *",
                 options=[f["id"] for f in feiras],
                 format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                 key="estoque_feira_envio"
@@ -1320,11 +1334,11 @@ def modulo_estoque():
             destino = "CENTRAL"
 
             if not feiras:
-                st.warning("Cadastre uma feira antes de registrar um retorno.")
+                st.warning("Cadastre um cliente antes de registrar um retorno.")
                 return
 
             feira_id = st.selectbox(
-                "Feira de origem *",
+                "Cliente de origem *",
                 options=[f["id"] for f in feiras],
                 format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                 key="estoque_feira_retorno"
@@ -1338,7 +1352,7 @@ def modulo_estoque():
             )
 
             st.caption(
-                f"Saldo atual deste produto na feira: {saldo_disponivel} unidade(s)"
+                f"Saldo atual deste produto no cliente: {saldo_disponivel} unidade(s)"
             )
 
         elif operacao == "Registrar perda ou outra saída":
@@ -1352,7 +1366,7 @@ def modulo_estoque():
 
             local_saida = st.radio(
                 "Local de origem",
-                ["Estoque central", "Estoque de uma feira"],
+                ["Estoque central", "Estoque de um cliente"],
                 horizontal=True
             )
 
@@ -1364,11 +1378,11 @@ def modulo_estoque():
                 destino = "EXTERNO"
 
                 if not feiras:
-                    st.warning("Cadastre uma feira antes de registrar a saída.")
+                    st.warning("Cadastre um cliente antes de registrar a saída.")
                     return
 
                 feira_id = st.selectbox(
-                    "Feira de origem *",
+                    "Cliente de origem *",
                     options=[f["id"] for f in feiras],
                     format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                     key="estoque_feira_saida"
@@ -1392,7 +1406,7 @@ def modulo_estoque():
 
             local_ajuste = st.radio(
                 "Local que receberá o ajuste",
-                ["Estoque central", "Estoque de uma feira"],
+                ["Estoque central", "Estoque de um cliente"],
                 horizontal=True
             )
 
@@ -1402,11 +1416,11 @@ def modulo_estoque():
                 destino = "FEIRA"
 
                 if not feiras:
-                    st.warning("Cadastre uma feira antes de registrar o ajuste.")
+                    st.warning("Cadastre um cliente antes de registrar o ajuste.")
                     return
 
                 feira_id = st.selectbox(
-                    "Feira que receberá o ajuste *",
+                    "Cliente que receberá o ajuste *",
                     options=[f["id"] for f in feiras],
                     format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                     key="estoque_feira_ajuste_entrada"
@@ -1419,7 +1433,7 @@ def modulo_estoque():
 
             local_ajuste = st.radio(
                 "Local de origem do ajuste",
-                ["Estoque central", "Estoque de uma feira"],
+                ["Estoque central", "Estoque de um cliente"],
                 horizontal=True
             )
 
@@ -1429,11 +1443,11 @@ def modulo_estoque():
                 origem = "FEIRA"
 
                 if not feiras:
-                    st.warning("Cadastre uma feira antes de registrar o ajuste.")
+                    st.warning("Cadastre um cliente antes de registrar o ajuste.")
                     return
 
                 feira_id = st.selectbox(
-                    "Feira de origem *",
+                    "Cliente de origem *",
                     options=[f["id"] for f in feiras],
                     format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                     key="estoque_feira_ajuste_saida"
@@ -1513,9 +1527,7 @@ def modulo_estoque():
                         "Não foi possível registrar a movimentação. "
                         "Verifique o saldo disponível e os dados informados."
                     )
-                    st.caption(str(erro))
-
-    # -------------------------------------------------
+                    st.caption(str(erro))    # -------------------------------------------------
     # HISTÓRICO DE MOVIMENTAÇÕES
     # -------------------------------------------------
 
@@ -1621,16 +1633,30 @@ def modulo_estoque():
                 col_data.caption("Data")
                 col_data.write(data_texto)
 
-                col_local.caption("Feira / Local")
+                col_local.caption("Cliente / Local")
 
                 if movimento.get("feira_id"):
-                    col_local.write(feira.get("nome", "Feira não encontrada"))
+                    col_local.write(feira.get("nome", "Cliente não encontrado"))
                 else:
                     col_local.write("Estoque central")
 
+                nomes_locais = {
+                    "CENTRAL": "Estoque central",
+                    "FEIRA": "Cliente",
+                    "EXTERNO": "Externo"
+                }
+                origem_texto = nomes_locais.get(
+                    movimento.get("origem"),
+                    movimento.get("origem", "Não informado")
+                )
+                destino_texto = nomes_locais.get(
+                    movimento.get("destino"),
+                    movimento.get("destino", "Não informado")
+                )
+
                 st.caption(
-                    f"Origem: {movimento['origem']}  |  "
-                    f"Destino: {movimento['destino']}"
+                    f"Origem: {origem_texto}  |  "
+                    f"Destino: {destino_texto}"
                 )
 
                 if movimento.get("observacoes"):
@@ -1644,12 +1670,12 @@ def modulo_estoque():
 def tela_inicio():
 
     st.title("Visão geral")
-    st.write("Bem-vindo ao sistema de gestão de feiras.")
+    st.write("Bem-vindo ao sistema de gestão de clientes.")
     st.divider()
 
     try:
         feiras = buscar_feiras()
-        st.metric("Feiras cadastradas", len(feiras))
+        st.metric("Clientes cadastrados", len(feiras))
     except Exception:
         st.warning("Não foi possível carregar os indicadores.")
 
@@ -1665,7 +1691,7 @@ def tela_inicio():
 
 def tela_principal():
 
-    st.sidebar.title("Gestão de Feiras")
+    st.sidebar.title("Gestão de Clientes")
     st.sidebar.caption(st.session_state.usuario_email)
     st.sidebar.divider()
 
@@ -1673,9 +1699,9 @@ def tela_principal():
         "Navegação",
         [
             "Visão geral",
-            "Feiras",
+            "Clientes",
             "Produtos",
-            "Produtos por feira",
+            "Produtos por cliente",
             "Vendas",
             "Estoque",
             "Financeiro",
@@ -1689,9 +1715,9 @@ def tela_principal():
     if pagina != pagina_anterior:
 
         secoes_iniciais = {
-            "Feiras": ("secao_feiras", "Lista de feiras"),
+            "Clientes": ("secao_feiras", "Lista de clientes"),
             "Produtos": ("secao_produtos", "Lista de produtos"),
-            "Produtos por feira": (
+            "Produtos por cliente": (
                 "secao_produtos_feira",
                 "Lista de associações"
             ),
@@ -1717,13 +1743,13 @@ def tela_principal():
     if pagina == "Visão geral":
         tela_inicio()
 
-    elif pagina == "Feiras":
+    elif pagina == "Clientes":
         modulo_feiras()
 
     elif pagina == "Produtos":
         modulo_produtos()
 
-    elif pagina == "Produtos por feira":
+    elif pagina == "Produtos por cliente":
         modulo_produtos_feira()
 
     elif pagina == "Estoque":
