@@ -515,11 +515,12 @@ def modulo_produtos():
                     st.session_state.limpar_novo_produto = True
                     st.session_state.ir_lista_produtos = True
                     st.rerun()
-                except Exception:
+                except Exception as erro:
                     st.error(
                         "Não foi possível cadastrar o produto. "
                         "Verifique se o código já está sendo utilizado."
                     )
+                    st.caption(str(erro))
 
     elif secao == "Lista de produtos":
         st.subheader("Produtos cadastrados")
@@ -645,11 +646,12 @@ def modulo_produtos():
                         st.session_state.ir_lista_produtos = True
                         st.rerun()
 
-                    except Exception:
+                    except Exception as erro:
                         st.error(
                             "Não foi possível atualizar o produto. "
                             "Verifique se o código já está sendo utilizado."
                         )
+                        st.caption(str(erro))
 
 
 # =====================================================
@@ -880,11 +882,12 @@ def modulo_produtos_feira():
                     st.session_state.ir_lista_associacoes = True
                     st.rerun()
 
-                except Exception:
+                except Exception as erro:
                     st.error(
                         "Não foi possível salvar a associação. "
                         "Verifique se o produto já está associado a este cliente."
                     )
+                    st.caption(str(erro))
 
     elif secao == "Lista de associações":
         st.subheader("Produtos associados aos clientes")
@@ -1090,11 +1093,12 @@ def modulo_produtos_feira():
                     st.session_state.ir_lista_associacoes = True
                     st.rerun()
 
-                except Exception:
+                except Exception as erro:
                     st.error(
                         "Não foi possível atualizar a associação. "
                         "Confira os dados e tente novamente."
                     )
+                    st.caption(str(erro))
 
 
 # =====================================================
@@ -1945,6 +1949,7 @@ def modulo_vendas():
 
         vendas = buscar_vendas()
         itens_venda = buscar_itens_venda()
+        movimentacoes_estoque = buscar_movimentacoes_estoque()
 
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
@@ -1996,12 +2001,6 @@ def modulo_vendas():
 
         if not feiras:
             st.info("Cadastre um cliente antes de registrar vendas.")
-            return
-
-        if not associacoes:
-            st.info(
-                "Associe produtos a um cliente antes de registrar vendas."
-            )
             return
 
         tipo_registro = st.radio(
@@ -2087,17 +2086,47 @@ def modulo_vendas():
         st.divider()
         st.markdown("**Produtos da venda**")
 
-        associacoes_cliente = [
+        todas_associacoes_cliente = [
             a for a in associacoes
             if a["feira_id"] == cliente_id
-            and produtos_por_id.get(
-                a["produto_id"], {}
-            ).get("ativo", True)
+        ]
+
+        if not todas_associacoes_cliente:
+            st.info("Este cliente ainda não possui produtos associados.")
+            return
+
+        associacoes_ativas = [
+            a for a in todas_associacoes_cliente
+            if produtos_por_id.get(a["produto_id"], {}).get("ativo", True)
+        ]
+
+        if not associacoes_ativas:
+            st.info(
+                "As associações existem, mas não há produtos ativos "
+                "disponíveis para venda neste cliente."
+            )
+            return
+
+        saldos_por_associacao = {
+            a["id"]: calcular_saldo_estoque(
+                movimentacoes_estoque,
+                a["produto_id"],
+                "FEIRA",
+                cliente_id
+            )
+            for a in associacoes_ativas
+        }
+
+        associacoes_cliente = [
+            a for a in associacoes_ativas
+            if saldos_por_associacao[a["id"]] > 0
         ]
 
         if not associacoes_cliente:
-            st.warning(
-                "Este cliente ainda não possui produtos ativos associados."
+            st.info(
+                "Os produtos associados estão sem estoque disponível "
+                "neste cliente. Registre uma movimentação de envio "
+                "antes de realizar a venda."
             )
             return
 
@@ -2154,11 +2183,21 @@ def modulo_vendas():
             )
 
         associacao_selecionada = opcoes_associacoes[associacao_id]
+        saldo_disponivel = int(saldos_por_associacao[associacao_id])
+
+        st.caption(f"Estoque disponível neste cliente: **{saldo_disponivel} unidade(s)**")
+
+        # Ajusta o valor salvo antes de criar o widget, caso a seleção
+        # de outro produto tenha um saldo menor.
+        quantidade_atual = int(st.session_state.get("venda_quantidade", 1))
+        if quantidade_atual > saldo_disponivel:
+            st.session_state["venda_quantidade"] = saldo_disponivel
 
         with col_quantidade:
             quantidade = st.number_input(
                 "Quantidade *",
                 min_value=1,
+                max_value=saldo_disponivel,
                 step=1,
                 key="venda_quantidade"
             )
@@ -2195,6 +2234,12 @@ def modulo_vendas():
         ):
             if quantidade <= 0:
                 st.warning("Informe uma quantidade maior que zero.")
+
+            elif quantidade > saldo_disponivel:
+                st.warning(
+                    f"Quantidade indisponível. O saldo atual deste produto "
+                    f"é de {saldo_disponivel} unidade(s)."
+                )
 
             elif preco_praticado < 0:
                 st.warning("O preço praticado não pode ser negativo.")
@@ -2290,14 +2335,34 @@ def modulo_vendas():
                         )
 
                     with col_remover:
+                        chave_remocao = f"confirmar_remocao_item_{indice}"
                         if st.button(
                             "Remover",
                             key=f"remover_item_venda_{indice}"
                         ):
-                            st.session_state.venda_itens_rascunho.pop(
-                                indice
-                            )
+                            st.session_state[chave_remocao] = True
                             st.rerun()
+
+                    if st.session_state.get(chave_remocao, False):
+                        st.warning(f"Confirma a remoção de **{nome_produto}** desta venda?")
+                        col_confirmar, col_manter = st.columns(2)
+                        with col_confirmar:
+                            if st.button(
+                                "Confirmar remoção",
+                                type="primary",
+                                key=f"confirmar_remover_item_{indice}"
+                            ):
+                                st.session_state.venda_itens_rascunho.pop(indice)
+                                st.session_state.pop(chave_remocao, None)
+                                st.session_state.mensagem_item_venda = "Produto removido da venda."
+                                st.rerun()
+                        with col_manter:
+                            if st.button(
+                                "Manter item",
+                                key=f"manter_item_venda_{indice}"
+                            ):
+                                st.session_state.pop(chave_remocao, None)
+                                st.rerun()
 
             st.divider()
 
@@ -2338,6 +2403,44 @@ def modulo_vendas():
                 st.warning("Adicione pelo menos um produto à venda.")
 
             else:
+                try:
+                    movimentacoes_atualizadas = buscar_movimentacoes_estoque()
+                    problemas_estoque = []
+
+                    for item_rascunho in st.session_state.venda_itens_rascunho:
+                        associacao_item = associacoes_por_id.get(
+                            item_rascunho["produto_feira_id"]
+                        )
+                        if not associacao_item:
+                            problemas_estoque.append("Uma associação de produto não foi encontrada.")
+                            continue
+
+                        saldo_atual = calcular_saldo_estoque(
+                            movimentacoes_atualizadas,
+                            associacao_item["produto_id"],
+                            "FEIRA",
+                            cliente_id
+                        )
+                        if int(item_rascunho["quantidade"]) > saldo_atual:
+                            nome_item = produtos_por_id.get(
+                                associacao_item["produto_id"], {}
+                            ).get("nome", "Produto")
+                            problemas_estoque.append(
+                                f"{nome_item}: solicitado {item_rascunho['quantidade']}, "
+                                f"disponível {saldo_atual}."
+                            )
+
+                    if problemas_estoque:
+                        st.error(
+                            "Estoque insuficiente para registrar a venda. "
+                            + " ".join(problemas_estoque)
+                        )
+                        st.stop()
+
+                except Exception as erro:
+                    st.error(f"Não foi possível confirmar o saldo atualizado do estoque: {erro}")
+                    st.stop()
+
                 data_hora_venda = datetime.combine(
                     data_venda,
                     hora_venda
@@ -2603,16 +2706,21 @@ def modulo_vendas():
                             placeholder="Informe o motivo..."
                         )
 
+                        confirmar_cancelamento = st.checkbox(
+                            "Confirmo o cancelamento desta venda e a restauração do estoque.",
+                            key=f"confirmacao_cancelamento_{venda_id}"
+                        )
+
                         if st.button(
-                            "Confirmar cancelamento",
+                            "Cancelar venda",
                             type="primary",
                             key=f"cancelar_venda_{venda_id}",
                             use_container_width=True
                         ):
                             if not motivo.strip():
-                                st.warning(
-                                    "Informe o motivo do cancelamento."
-                                )
+                                st.warning("Informe o motivo do cancelamento.")
+                            elif not confirmar_cancelamento:
+                                st.warning("Marque a confirmação antes de cancelar a venda.")
                             else:
                                 try:
                                     supabase.rpc(
@@ -2627,15 +2735,10 @@ def modulo_vendas():
                                         "Venda cancelada com sucesso. "
                                         "O estoque foi atualizado pelo Supabase."
                                     )
-
                                     st.rerun()
 
                                 except Exception as erro:
-                                    st.error(
-                                        "Não foi possível cancelar a venda. "
-                                        "Verifique as regras do banco de dados."
-                                    )
-                                    st.caption(str(erro))
+                                    st.error(f"Não foi possível cancelar a venda: {erro}")
 
 
 # =====================================================
