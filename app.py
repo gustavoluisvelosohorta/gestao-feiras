@@ -2187,17 +2187,13 @@ def modulo_vendas():
 
         st.caption(f"Estoque disponível neste cliente: **{saldo_disponivel} unidade(s)**")
 
-        # Ajusta o valor salvo antes de criar o widget, caso a seleção
-        # de outro produto tenha um saldo menor.
-        quantidade_atual = int(st.session_state.get("venda_quantidade", 1))
-        if quantidade_atual > saldo_disponivel:
-            st.session_state["venda_quantidade"] = saldo_disponivel
-
+        # O campo não limita a quantidade pelo saldo. Assim, o usuário
+        # consegue informar o valor desejado e recebe uma validação clara
+        # em português ao tentar adicionar um item acima do estoque.
         with col_quantidade:
             quantidade = st.number_input(
                 "Quantidade *",
                 min_value=1,
-                max_value=saldo_disponivel,
                 step=1,
                 key="venda_quantidade"
             )
