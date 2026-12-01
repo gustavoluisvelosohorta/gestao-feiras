@@ -1914,7 +1914,7 @@ def modulo_vendas():
             "venda_data",
             "venda_hora",
             "venda_forma_pagamento",
-            "venda_cliente",
+            # Preserva o cliente selecionado após registrar a venda.
             "venda_produto",
             "venda_quantidade",
             "venda_preco_praticado",
@@ -2086,10 +2086,27 @@ def modulo_vendas():
         st.divider()
         st.markdown("**Produtos da venda**")
 
-        todas_associacoes_cliente = [
-            a for a in associacoes
-            if a["feira_id"] == cliente_id
-        ]
+        # Consulta diretamente as associações do cliente selecionado.
+        # Isso evita depender de uma filtragem local de uma lista geral e
+        # impede que uma falha na consulta seja apresentada como ausência
+        # de associações.
+        try:
+            resposta_associacoes_cliente = (
+                supabase.table("produtos_feira")
+                .select("*")
+                .eq("feira_id", str(cliente_id))
+                .execute()
+            )
+            todas_associacoes_cliente = (
+                resposta_associacoes_cliente.data or []
+            )
+        except Exception as erro:
+            st.error(
+                "Não foi possível verificar os produtos associados "
+                "a este cliente."
+            )
+            st.caption(str(erro))
+            return
 
         if not todas_associacoes_cliente:
             st.info("Este cliente ainda não possui produtos associados.")
@@ -2507,7 +2524,9 @@ def modulo_vendas():
                         raise
 
                     st.session_state.venda_itens_rascunho = []
-                    st.session_state.venda_cliente_anterior = None
+                    # Mantém o mesmo cliente selecionado para a próxima
+                    # renderização e limpa somente os demais campos da venda.
+                    st.session_state.venda_cliente_anterior = cliente_id
                     st.session_state.limpar_venda = True
                     st.session_state.mensagem_vendas = (
                         "Venda registrada com sucesso! "
