@@ -3052,6 +3052,1512 @@ def modulo_vendas():
 
 
 # =====================================================
+# FUNÇÕES DO FINANCEIRO
+# =====================================================
+
+CATEGORIAS_DESPESA = [
+    "TRANSPORTE",
+    "ALIMENTACAO",
+    "TAXA_PARTICIPACAO",
+    "EMBALAGENS",
+    "MATERIAIS",
+    "OUTRA"
+]
+
+OPCOES_PERIODO = [
+    "Todo o período",
+    "Este mês",
+    "Mês anterior",
+    "Últimos 30 dias",
+    "Personalizado"
+]
+
+# Janela (em segundos) em que um registro idêntico é tratado como repetição.
+JANELA_DUPLICIDADE_SEGUNDOS = 60
+
+
+def nome_categoria_despesa(categoria):
+    return {
+        "TRANSPORTE": "Transporte",
+        "ALIMENTACAO": "Alimentação",
+        "TAXA_PARTICIPACAO": "Taxa de participação",
+        "EMBALAGENS": "Embalagens",
+        "MATERIAIS": "Materiais",
+        "OUTRA": "Outra"
+    }.get(categoria, categoria or "Sem categoria")
+
+
+def buscar_acertos_md():
+    resposta = (
+        supabase.table("acertos_md")
+        .select("*")
+        .order("data_recebimento", desc=True)
+        .execute()
+    )
+    return resposta.data
+
+
+def buscar_alocacoes_md():
+    resposta = (
+        supabase.table("acertos_md_feiras")
+        .select("*")
+        .execute()
+    )
+    return resposta.data
+
+
+def buscar_despesas():
+    resposta = (
+        supabase.table("despesas")
+        .select("*")
+        .order("data_despesa", desc=True)
+        .execute()
+    )
+    return resposta.data
+
+
+def centavos(valor):
+    """Converte um valor monetário em centavos inteiros (evita erros de float)."""
+    return int(round(float(valor or 0) * 100))
+
+
+def moeda(valor):
+    """Formata em reais, com o sinal de menos antes do símbolo."""
+    valor = float(valor or 0)
+
+    if valor < 0:
+        return "-" + formatar_moeda(abs(valor))
+
+    return formatar_moeda(valor)
+
+
+def data_para_date(valor):
+    """Lê uma data do banco (date ou timestamp) e devolve um date."""
+    if not valor:
+        return None
+
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except Exception:
+        return None
+
+
+def formatar_data_curta(valor):
+    dia = data_para_date(valor)
+    return dia.strftime("%d/%m/%Y") if dia else "Não informada"
+
+
+def venda_para_data(venda):
+    """Data da venda no horário de Brasília."""
+    try:
+        momento = converter_para_brasilia(venda.get("data_venda"))
+        return momento.date() if momento else None
+    except Exception:
+        return None
+
+
+def dentro_do_periodo(dia, inicio, fim):
+    if inicio is None and fim is None:
+        return True
+
+    if dia is None:
+        return False
+
+    if inicio is not None and dia < inicio:
+        return False
+
+    if fim is not None and dia > fim:
+        return False
+
+    return True
+
+
+def calcular_intervalo_periodo(opcao, hoje):
+    if opcao == "Este mês":
+        primeiro = hoje.replace(day=1)
+        proximo = (primeiro + timedelta(days=32)).replace(day=1)
+        return primeiro, proximo - timedelta(days=1)
+
+    if opcao == "Mês anterior":
+        ultimo = hoje.replace(day=1) - timedelta(days=1)
+        return ultimo.replace(day=1), ultimo
+
+    if opcao == "Últimos 30 dias":
+        return hoje - timedelta(days=29), hoje
+
+    return None, None
+
+
+def carregar_dados_financeiros():
+    feiras = buscar_feiras()
+    vendas = buscar_vendas()
+    itens = buscar_itens_venda()
+    acertos = buscar_acertos_md()
+    alocacoes = buscar_alocacoes_md()
+    despesas = buscar_despesas()
+
+    itens_por_venda = {}
+
+    for item in itens:
+        itens_por_venda.setdefault(item["venda_id"], []).append(item)
+
+    return {
+        "feiras": feiras,
+        "feiras_por_id": {f["id"]: f for f in feiras},
+        "vendas": vendas,
+        "itens_por_venda": itens_por_venda,
+        "acertos": acertos,
+        "acertos_por_id": {a["id"]: a for a in acertos},
+        "alocacoes": alocacoes,
+        "despesas": despesas
+    }
+
+
+def calcular_contas_receber(dados):
+    """
+    Valores devidos pelo Mano Down por cliente (acumulado, sem filtro de
+    período). Considera apenas vendas ativas do canal Mano Down e os
+    valores alocados nos acertos.
+    """
+    contas = {}
+
+    def conta(feira_id):
+        return contas.setdefault(feira_id, {
+            "feira_id": feira_id,
+            "devido_c": 0,
+            "praticado_c": 0,
+            "recebido_c": 0,
+            "vendas": [],
+            "acertos": []
+        })
+
+    for venda in dados["vendas"]:
+        if venda.get("status") != "ATIVA":
+            continue
+
+        if venda.get("canal") != "MANO_DOWN":
+            continue
+
+        itens = dados["itens_por_venda"].get(venda["id"], [])
+        praticado, a_receber = calcular_totais_venda(itens, "MANO_DOWN")
+
+        item_conta = conta(venda["feira_id"])
+        item_conta["devido_c"] += centavos(a_receber)
+        item_conta["praticado_c"] += centavos(praticado)
+        item_conta["vendas"].append({
+            "data": venda.get("data_venda"),
+            "tipo_registro": venda.get("tipo_registro"),
+            "itens": len(itens),
+            "a_receber": centavos(a_receber) / 100,
+            "praticado": centavos(praticado) / 100
+        })
+
+    for alocacao in dados["alocacoes"]:
+        acerto = dados["acertos_por_id"].get(alocacao["acerto_id"], {})
+
+        item_conta = conta(alocacao["feira_id"])
+        item_conta["recebido_c"] += centavos(alocacao["valor_alocado"])
+        item_conta["acertos"].append({
+            "data": acerto.get("data_recebimento"),
+            "valor": centavos(alocacao["valor_alocado"]) / 100,
+            "referencia": acerto.get("referencia")
+        })
+
+    for item_conta in contas.values():
+        pendente_c = item_conta["devido_c"] - item_conta["recebido_c"]
+
+        item_conta["devido"] = item_conta["devido_c"] / 100
+        item_conta["praticado"] = item_conta["praticado_c"] / 100
+        item_conta["recebido"] = item_conta["recebido_c"] / 100
+        item_conta["pendente"] = pendente_c / 100
+
+        if pendente_c > 0:
+            item_conta["situacao"] = "PENDENTE"
+        elif pendente_c == 0:
+            item_conta["situacao"] = "QUITADO"
+        else:
+            item_conta["situacao"] = "A_MAIOR"
+
+        item_conta["vendas"].sort(
+            key=lambda v: str(v["data"] or ""),
+            reverse=True
+        )
+        item_conta["acertos"].sort(
+            key=lambda a: str(a["data"] or ""),
+            reverse=True
+        )
+
+    return contas
+
+
+def calcular_visao_geral(dados, inicio, fim, feira_id):
+    """
+    Indicadores financeiros. Vendas respeitam o período pela data da venda,
+    acertos pela data do recebimento e despesas pela data da despesa.
+    O saldo a receber do Mano Down é sempre o saldo atual (acumulado).
+    """
+    faturamento_c = 0
+    diretas_c = 0
+    md_praticado_c = 0
+
+    for venda in dados["vendas"]:
+        if venda.get("status") != "ATIVA":
+            continue
+
+        if feira_id and venda["feira_id"] != feira_id:
+            continue
+
+        if not dentro_do_periodo(venda_para_data(venda), inicio, fim):
+            continue
+
+        itens = dados["itens_por_venda"].get(venda["id"], [])
+        praticado, _ = calcular_totais_venda(itens, venda.get("canal"))
+
+        faturamento_c += centavos(praticado)
+
+        if venda.get("canal") == "MANO_DOWN":
+            md_praticado_c += centavos(praticado)
+        else:
+            diretas_c += centavos(praticado)
+
+    recebido_md_c = 0
+    alocado_por_acerto_c = {}
+
+    for alocacao in dados["alocacoes"]:
+        acerto = dados["acertos_por_id"].get(alocacao["acerto_id"])
+
+        if not acerto:
+            continue
+
+        if feira_id and alocacao["feira_id"] != feira_id:
+            continue
+
+        dia = data_para_date(acerto.get("data_recebimento"))
+
+        if not dentro_do_periodo(dia, inicio, fim):
+            continue
+
+        valor_c = centavos(alocacao["valor_alocado"])
+        recebido_md_c += valor_c
+        alocado_por_acerto_c[alocacao["acerto_id"]] = (
+            alocado_por_acerto_c.get(alocacao["acerto_id"], 0) + valor_c
+        )
+
+    # Valor de depósitos ainda não associado a clientes (só sem filtro de cliente).
+    nao_alocado_c = 0
+
+    if not feira_id:
+        for acerto in dados["acertos"]:
+            dia = data_para_date(acerto.get("data_recebimento"))
+
+            if not dentro_do_periodo(dia, inicio, fim):
+                continue
+
+            total_c = centavos(acerto.get("valor_total_recebido"))
+            alocado_c = sum(
+                centavos(a["valor_alocado"])
+                for a in dados["alocacoes"]
+                if a["acerto_id"] == acerto["id"]
+            )
+            nao_alocado_c += max(total_c - alocado_c, 0)
+
+    despesas_c = 0
+
+    for despesa in dados["despesas"]:
+        if feira_id and despesa.get("feira_id") != feira_id:
+            continue
+
+        if not dentro_do_periodo(
+            data_para_date(despesa.get("data_despesa")), inicio, fim
+        ):
+            continue
+
+        despesas_c += centavos(despesa.get("valor"))
+
+    contas = calcular_contas_receber(dados)
+
+    if feira_id:
+        contas_consideradas = [contas[feira_id]] if feira_id in contas else []
+    else:
+        contas_consideradas = list(contas.values())
+
+    devido_total_c = sum(c["devido_c"] for c in contas_consideradas)
+    recebido_total_c = sum(c["recebido_c"] for c in contas_consideradas)
+
+    recebido_c = diretas_c + recebido_md_c
+
+    return {
+        "faturamento": faturamento_c / 100,
+        "recebido_diretas": diretas_c / 100,
+        "recebido_md": recebido_md_c / 100,
+        "recebido": recebido_c / 100,
+        "md_praticado": md_praticado_c / 100,
+        "devido_md": devido_total_c / 100,
+        "recebido_md_total": recebido_total_c / 100,
+        "pendente_md": (devido_total_c - recebido_total_c) / 100,
+        "despesas": despesas_c / 100,
+        "resultado": (recebido_c - despesas_c) / 100,
+        "nao_alocado": nao_alocado_c / 100
+    }
+
+
+def assinatura_recente(chave_estado, assinatura):
+    """Indica se um registro idêntico foi salvo há instantes (clique repetido)."""
+    registro = st.session_state.get(chave_estado)
+
+    if not registro:
+        return False
+
+    assinatura_salva, momento = registro
+
+    if assinatura_salva != assinatura:
+        return False
+
+    return (
+        (agora_brasil() - momento).total_seconds()
+        <= JANELA_DUPLICIDADE_SEGUNDOS
+    )
+
+
+def guardar_assinatura(chave_estado, assinatura):
+    st.session_state[chave_estado] = (assinatura, agora_brasil())
+
+
+def solicitar_registro_acerto():
+    if acionar_trava("trava_salvar_acerto"):
+        st.session_state["salvar_acerto_solicitado"] = True
+
+
+def solicitar_registro_despesa():
+    if acionar_trava("trava_salvar_despesa"):
+        st.session_state["salvar_despesa_solicitada"] = True
+
+
+def registrar_acerto(
+    data_recebimento,
+    valor_total,
+    alocacoes,
+    referencia,
+    observacoes,
+    tem_divergencia,
+    confirmou_divergencia
+):
+    """
+    Valida e grava um acerto do Mano Down e as alocações por cliente.
+    Se as alocações falharem, remove o acerto recém-criado (rollback).
+
+    Não usa comandos de tela, para não ser interrompida no meio da gravação.
+    Retorna (nivel, texto, detalhe).
+    """
+    if valor_total is None or centavos(valor_total) <= 0:
+        return (
+            "aviso",
+            "Informe o valor total recebido, maior que zero.",
+            None
+        )
+
+    if not alocacoes:
+        return "aviso", "Selecione pelo menos um cliente.", None
+
+    if any(v is None or centavos(v) <= 0 for v in alocacoes.values()):
+        return (
+            "aviso",
+            "Informe o valor de cada cliente, maior que zero.",
+            None
+        )
+
+    total_c = centavos(valor_total)
+    alocado_c = sum(centavos(v) for v in alocacoes.values())
+
+    if alocado_c != total_c:
+        return (
+            "aviso",
+            "A soma dos valores dos clientes "
+            f"({moeda(alocado_c / 100)}) deve ser igual ao valor total "
+            f"recebido ({moeda(total_c / 100)}).",
+            None
+        )
+
+    if tem_divergencia and not confirmou_divergencia:
+        return (
+            "aviso",
+            "O valor informado difere do saldo pendente. "
+            "Marque a confirmação para registrar o acerto.",
+            None
+        )
+
+    assinatura = (
+        data_recebimento.isoformat(),
+        total_c,
+        tuple(sorted((str(f), centavos(v)) for f, v in alocacoes.items())),
+        (referencia or "").strip()
+    )
+
+    if assinatura_recente("assinatura_acerto", assinatura):
+        return (
+            "aviso",
+            "Este acerto acabou de ser registrado. "
+            "Confira a lista antes de lançá-lo novamente.",
+            None
+        )
+
+    try:
+        resposta = (
+            supabase.table("acertos_md")
+            .insert({
+                "data_recebimento": data_recebimento.isoformat(),
+                "valor_total_recebido": total_c / 100,
+                "referencia": (referencia or "").strip() or None,
+                "observacoes": (observacoes or "").strip() or None
+            })
+            .execute()
+        )
+
+        acerto_id = resposta.data[0]["id"]
+
+        try:
+            (
+                supabase.table("acertos_md_feiras")
+                .insert([
+                    {
+                        "acerto_id": acerto_id,
+                        "feira_id": feira_id,
+                        "valor_alocado": centavos(valor) / 100
+                    }
+                    for feira_id, valor in alocacoes.items()
+                ])
+                .execute()
+            )
+
+        except Exception:
+            try:
+                (
+                    supabase.table("acertos_md")
+                    .delete()
+                    .eq("id", acerto_id)
+                    .execute()
+                )
+            except Exception:
+                return (
+                    "erro",
+                    "O acerto foi criado, mas houve uma falha ao associá-lo "
+                    f"aos clientes. Identificador do acerto: {acerto_id}",
+                    None
+                )
+
+            raise
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível registrar o acerto. "
+            "Confira os valores e tente novamente.",
+            str(erro)
+        )
+
+    guardar_assinatura("assinatura_acerto", assinatura)
+
+    return "ok", "Acerto registrado com sucesso!", None
+
+
+def registrar_despesa(
+    feira_id,
+    descricao,
+    categoria,
+    valor,
+    data_despesa,
+    observacoes
+):
+    """Valida e grava uma despesa. Retorna (nivel, texto, detalhe)."""
+    if not (descricao or "").strip():
+        return "aviso", "Informe a descrição da despesa.", None
+
+    if categoria not in CATEGORIAS_DESPESA:
+        return "aviso", "Selecione a categoria da despesa.", None
+
+    if valor is None or centavos(valor) <= 0:
+        return "aviso", "Informe um valor maior que zero.", None
+
+    assinatura = (
+        str(feira_id),
+        descricao.strip(),
+        categoria,
+        centavos(valor),
+        data_despesa.isoformat()
+    )
+
+    if assinatura_recente("assinatura_despesa", assinatura):
+        return (
+            "aviso",
+            "Esta despesa acabou de ser registrada. "
+            "Confira a lista antes de lançá-la novamente.",
+            None
+        )
+
+    try:
+        (
+            supabase.table("despesas")
+            .insert({
+                "feira_id": feira_id,
+                "descricao": descricao.strip(),
+                "categoria": categoria,
+                "valor": centavos(valor) / 100,
+                "data_despesa": data_despesa.isoformat(),
+                "observacoes": (observacoes or "").strip() or None
+            })
+            .execute()
+        )
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível registrar a despesa. "
+            "Confira os dados e tente novamente.",
+            str(erro)
+        )
+
+    guardar_assinatura("assinatura_despesa", assinatura)
+
+    return "ok", "Despesa registrada com sucesso!", None
+
+
+def filtros_financeiros(prefixo, feiras, com_categoria=False):
+    """
+    Exibe os filtros de período, cliente e (opcionalmente) categoria.
+    Retorna um dicionário ou None se o período personalizado for inválido.
+    """
+    hoje = agora_brasil().date()
+
+    colunas = st.columns(3 if com_categoria else 2)
+
+    with colunas[0]:
+        opcao_periodo = st.selectbox(
+            "Período",
+            OPCOES_PERIODO,
+            key=f"{prefixo}_periodo"
+        )
+
+    feiras_ordenadas = sorted(
+        feiras,
+        key=lambda f: (f.get("nome") or "").casefold()
+    )
+    nomes = {f["id"]: f["nome"] for f in feiras}
+
+    with colunas[1]:
+        feira_id = st.selectbox(
+            "Cliente",
+            options=[None] + [f["id"] for f in feiras_ordenadas],
+            format_func=lambda item_id: (
+                "Todos os clientes" if item_id is None else nomes[item_id]
+            ),
+            key=f"{prefixo}_cliente"
+        )
+
+    categoria = None
+
+    if com_categoria:
+        with colunas[2]:
+            categoria = st.selectbox(
+                "Categoria",
+                options=[None] + CATEGORIAS_DESPESA,
+                format_func=lambda item: (
+                    "Todas as categorias"
+                    if item is None
+                    else nome_categoria_despesa(item)
+                ),
+                key=f"{prefixo}_categoria"
+            )
+
+    if opcao_periodo == "Personalizado":
+        chave_de = f"{prefixo}_de"
+        chave_ate = f"{prefixo}_ate"
+
+        if chave_de not in st.session_state:
+            st.session_state[chave_de] = hoje.replace(day=1)
+
+        if chave_ate not in st.session_state:
+            st.session_state[chave_ate] = hoje
+
+        col_de, col_ate = st.columns(2)
+
+        with col_de:
+            inicio = st.date_input(
+                "De",
+                format="DD/MM/YYYY",
+                key=chave_de
+            )
+
+        with col_ate:
+            fim = st.date_input(
+                "Até",
+                format="DD/MM/YYYY",
+                key=chave_ate
+            )
+
+        if inicio > fim:
+            st.warning("A data inicial não pode ser posterior à data final.")
+            return None
+
+    else:
+        inicio, fim = calcular_intervalo_periodo(opcao_periodo, hoje)
+
+    if inicio is not None or fim is not None:
+        st.caption(
+            f"Período: {inicio.strftime('%d/%m/%Y')} "
+            f"a {fim.strftime('%d/%m/%Y')}"
+        )
+
+    return {
+        "inicio": inicio,
+        "fim": fim,
+        "feira_id": feira_id,
+        "categoria": categoria
+    }
+
+
+# =====================================================
+# MÓDULO FINANCEIRO
+# =====================================================
+
+def area_visao_geral(dados):
+    filtros = filtros_financeiros("fin_vg", dados["feiras"])
+
+    if filtros is None:
+        return
+
+    resumo = calcular_visao_geral(
+        dados,
+        filtros["inicio"],
+        filtros["fim"],
+        filtros["feira_id"]
+    )
+
+    st.divider()
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Faturamento bruto", moeda(resumo["faturamento"]))
+    col1.caption(
+        "Vendas válidas pelos preços praticados "
+        "(inclui o acréscimo do Mano Down)."
+    )
+
+    col2.metric("Valores recebidos", moeda(resumo["recebido"]))
+    col2.caption(
+        f"Vendas diretas {moeda(resumo['recebido_diretas'])} + "
+        f"acertos do Mano Down {moeda(resumo['recebido_md'])}."
+    )
+
+    col3.metric(
+        "A receber do Mano Down",
+        moeda(resumo["pendente_md"])
+    )
+    col3.caption(
+        "Saldo atual, sem filtro de período: "
+        f"devido {moeda(resumo['devido_md'])} − "
+        f"recebido {moeda(resumo['recebido_md_total'])}."
+    )
+
+    col4, col5, _ = st.columns(3)
+
+    col4.metric("Total de despesas", moeda(resumo["despesas"]))
+
+    col5.metric(
+        "Resultado financeiro",
+        moeda(resumo["resultado"])
+    )
+    col5.caption("Valores recebidos menos despesas.")
+
+    if resumo["nao_alocado"] > 0:
+        st.info(
+            f"{moeda(resumo['nao_alocado'])} em depósitos do Mano Down "
+            "ainda não estão associados a clientes e, por isso, não reduzem "
+            "o saldo a receber."
+        )
+
+    with st.expander("Como os valores são calculados"):
+        st.markdown(
+            "- **Faturamento bruto:** vendas ativas, pelos preços praticados "
+            "nos itens. Vendas canceladas ficam de fora.\n"
+            "- **Valores recebidos:** vendas diretas (recebidas na hora) mais "
+            "os acertos do Mano Down. O acerto não é uma nova venda e não "
+            "aumenta o faturamento.\n"
+            "- **A receber do Mano Down:** soma dos valores-base das vendas "
+            "pelo Mano Down, menos o que já foi acertado.\n"
+            "- **Resultado financeiro:** valores recebidos menos despesas."
+        )
+
+
+def area_contas_receber(dados):
+    contas = calcular_contas_receber(dados)
+
+    if not contas:
+        st.info("Ainda não existem vendas pelo Mano Down.")
+        return
+
+    total_devido = sum(c["devido_c"] for c in contas.values()) / 100
+    total_recebido = sum(c["recebido_c"] for c in contas.values()) / 100
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Total devido", moeda(total_devido))
+    col2.metric("Já recebido", moeda(total_recebido))
+    col3.metric("Saldo pendente", moeda(total_devido - total_recebido))
+
+    st.divider()
+
+    col_situacao, col_busca = st.columns(2)
+
+    with col_situacao:
+        filtro_situacao = st.selectbox(
+            "Situação",
+            ["TODOS", "PENDENTE", "QUITADO"],
+            format_func=lambda valor: {
+                "TODOS": "Todos os clientes",
+                "PENDENTE": "Com saldo pendente",
+                "QUITADO": "Quitados"
+            }[valor],
+            key="fin_cr_situacao"
+        )
+
+    with col_busca:
+        busca = st.text_input(
+            "Buscar cliente",
+            placeholder="Digite o nome do cliente...",
+            key="fin_cr_busca"
+        )
+
+    ordem = {"PENDENTE": 0, "A_MAIOR": 1, "QUITADO": 2}
+
+    lista = sorted(
+        contas.values(),
+        key=lambda c: (
+            ordem[c["situacao"]],
+            (dados["feiras_por_id"].get(c["feira_id"], {}).get("nome") or "")
+            .casefold()
+        )
+    )
+
+    if filtro_situacao == "PENDENTE":
+        lista = [c for c in lista if c["situacao"] == "PENDENTE"]
+    elif filtro_situacao == "QUITADO":
+        lista = [c for c in lista if c["situacao"] == "QUITADO"]
+
+    if busca.strip():
+        lista = [
+            c for c in lista
+            if busca.lower() in (
+                dados["feiras_por_id"].get(c["feira_id"], {}).get("nome") or ""
+            ).lower()
+        ]
+
+    st.caption(f"{len(lista)} cliente(s) encontrado(s)")
+
+    for conta in lista:
+        cliente = dados["feiras_por_id"].get(conta["feira_id"], {})
+
+        with st.container(border=True):
+            col_nome, col_status = st.columns([4, 1])
+
+            with col_nome:
+                st.markdown(
+                    f"**{cliente.get('nome', 'Cliente não encontrado')}**"
+                )
+
+            with col_status:
+                if conta["situacao"] == "PENDENTE":
+                    st.warning("Pendente")
+                elif conta["situacao"] == "QUITADO":
+                    st.success("Quitado")
+                else:
+                    st.error("Verificar")
+
+            col_devido, col_recebido, col_pendente = st.columns(3)
+
+            col_devido.caption("Total das vendas (valor-base)")
+            col_devido.write(moeda(conta["devido"]))
+
+            col_recebido.caption("Valor já recebido")
+            col_recebido.write(moeda(conta["recebido"]))
+
+            col_pendente.caption("Saldo pendente")
+            col_pendente.write(moeda(conta["pendente"]))
+
+            if conta["situacao"] == "A_MAIOR":
+                st.caption(
+                    "O valor recebido é maior que o devido. Confira se há "
+                    "vendas canceladas ou acertos lançados em duplicidade."
+                )
+
+            with st.expander("Ver vendas e acertos"):
+                st.markdown("**Vendas pelo Mano Down**")
+
+                if conta["vendas"]:
+                    for venda in conta["vendas"]:
+                        st.write(
+                            f"{formatar_data_hora_brasilia(venda['data'])} • "
+                            f"{nome_tipo_registro(venda['tipo_registro'])} • "
+                            f"{venda['itens']} item(ns) • "
+                            f"a receber {moeda(venda['a_receber'])} "
+                            f"(preço praticado {moeda(venda['praticado'])})"
+                        )
+                else:
+                    st.caption("Nenhuma venda ativa pelo Mano Down.")
+
+                st.markdown("**Acertos recebidos**")
+
+                if conta["acertos"]:
+                    for acerto in conta["acertos"]:
+                        referencia = (
+                            f" • {acerto['referencia']}"
+                            if acerto["referencia"]
+                            else ""
+                        )
+                        st.write(
+                            f"{formatar_data_curta(acerto['data'])} • "
+                            f"{moeda(acerto['valor'])}{referencia}"
+                        )
+                else:
+                    st.caption("Nenhum acerto registrado para este cliente.")
+
+
+def area_acertos(dados):
+    if st.session_state.get("limpar_novo_acerto", False):
+        for chave in list(st.session_state.keys()):
+            if chave.startswith("acerto_aloc_"):
+                st.session_state.pop(chave, None)
+
+        for chave in [
+            "acerto_data", "acerto_varios", "acerto_cliente",
+            "acerto_clientes", "acerto_valor", "acerto_referencia",
+            "acerto_observacoes", "acerto_confirma_diferenca"
+        ]:
+            st.session_state.pop(chave, None)
+
+        st.session_state.limpar_novo_acerto = False
+
+    if st.session_state.get("ir_lista_acertos", False):
+        st.session_state["secao_acertos"] = "Lista de acertos"
+        st.session_state.ir_lista_acertos = False
+
+    secao = st.radio(
+        "Acertos",
+        ["Lista de acertos", "Novo acerto"],
+        horizontal=True,
+        key="secao_acertos",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    feiras = dados["feiras"]
+    feiras_por_id = dados["feiras_por_id"]
+
+    if secao == "Lista de acertos":
+        st.subheader("Acertos recebidos do Mano Down")
+
+        filtros = filtros_financeiros("fin_ac", feiras)
+
+        if filtros is None:
+            return
+
+        alocacoes_por_acerto = {}
+
+        for alocacao in dados["alocacoes"]:
+            alocacoes_por_acerto.setdefault(
+                alocacao["acerto_id"], []
+            ).append(alocacao)
+
+        acertos_filtrados = []
+
+        for acerto in dados["acertos"]:
+            dia = data_para_date(acerto.get("data_recebimento"))
+
+            if not dentro_do_periodo(dia, filtros["inicio"], filtros["fim"]):
+                continue
+
+            aloc_acerto = alocacoes_por_acerto.get(acerto["id"], [])
+
+            if filtros["feira_id"] and not any(
+                a["feira_id"] == filtros["feira_id"] for a in aloc_acerto
+            ):
+                continue
+
+            acertos_filtrados.append(acerto)
+
+        acertos_filtrados.sort(
+            key=lambda a: (
+                str(a.get("data_recebimento") or ""),
+                str(a.get("criado_em") or "")
+            ),
+            reverse=True
+        )
+
+        if filtros["feira_id"]:
+            total_listado_c = sum(
+                centavos(a["valor_alocado"])
+                for acerto in acertos_filtrados
+                for a in alocacoes_por_acerto.get(acerto["id"], [])
+                if a["feira_id"] == filtros["feira_id"]
+            )
+            rotulo_total = "Total recebido do cliente"
+        else:
+            total_listado_c = sum(
+                centavos(a.get("valor_total_recebido"))
+                for a in acertos_filtrados
+            )
+            rotulo_total = "Total recebido"
+
+        col1, col2 = st.columns(2)
+        col1.metric("Acertos no filtro", len(acertos_filtrados))
+        col2.metric(rotulo_total, moeda(total_listado_c / 100))
+
+        st.divider()
+
+        if not acertos_filtrados:
+            st.info("Nenhum acerto encontrado para os filtros selecionados.")
+            return
+
+        for acerto in acertos_filtrados:
+            aloc_acerto = alocacoes_por_acerto.get(acerto["id"], [])
+            alocado_c = sum(centavos(a["valor_alocado"]) for a in aloc_acerto)
+            total_c = centavos(acerto.get("valor_total_recebido"))
+
+            with st.container(border=True):
+                col_valor, col_data, col_ref = st.columns(3)
+
+                col_valor.caption("Valor recebido")
+                col_valor.write(f"**{moeda(total_c / 100)}**")
+
+                col_data.caption("Data do recebimento")
+                col_data.write(
+                    formatar_data_curta(acerto.get("data_recebimento"))
+                )
+
+                col_ref.caption("Referência")
+                col_ref.write(acerto.get("referencia") or "Não informada")
+
+                for alocacao in aloc_acerto:
+                    st.caption(
+                        "Cliente: "
+                        + feiras_por_id.get(
+                            alocacao["feira_id"], {}
+                        ).get("nome", "Cliente não encontrado")
+                        + " — "
+                        + moeda(alocacao["valor_alocado"])
+                    )
+
+                if total_c > alocado_c:
+                    st.caption(
+                        f"{moeda((total_c - alocado_c) / 100)} deste depósito "
+                        "não está associado a nenhum cliente."
+                    )
+
+                if acerto.get("observacoes"):
+                    st.write(acerto["observacoes"])
+
+    else:
+        st.subheader("Registrar acerto do Mano Down")
+
+        if not feiras:
+            st.info("Cadastre um cliente antes de registrar um acerto.")
+            return
+
+        contas = calcular_contas_receber(dados)
+
+        def pendente_do_cliente(feira_id):
+            return contas[feira_id]["pendente"] if feira_id in contas else 0.0
+
+        ids_ordenados = sorted(
+            [f["id"] for f in feiras],
+            key=lambda item_id: (
+                -pendente_do_cliente(item_id),
+                (feiras_por_id[item_id].get("nome") or "").casefold()
+            )
+        )
+
+        def rotulo_cliente(item_id):
+            nome = feiras_por_id[item_id]["nome"]
+            pendente = pendente_do_cliente(item_id)
+
+            if pendente > 0:
+                return f"{nome} — pendente {moeda(pendente)}"
+
+            return nome
+
+        if "acerto_data" not in st.session_state:
+            st.session_state["acerto_data"] = agora_brasil().date()
+
+        data_recebimento = st.date_input(
+            "Data do recebimento *",
+            format="DD/MM/YYYY",
+            key="acerto_data"
+        )
+
+        varios = st.checkbox(
+            "Este depósito cobre mais de um cliente",
+            key="acerto_varios"
+        )
+
+        alocacoes = {}
+        conferencia = []
+
+        if not varios:
+            cliente_id = st.selectbox(
+                "Cliente *",
+                options=ids_ordenados,
+                format_func=rotulo_cliente,
+                key="acerto_cliente"
+            )
+
+            conta = contas.get(cliente_id)
+
+            col_devido, col_recebido, col_esperado = st.columns(3)
+            col_devido.metric(
+                "Total devido",
+                moeda(conta["devido"] if conta else 0)
+            )
+            col_recebido.metric(
+                "Já recebido",
+                moeda(conta["recebido"] if conta else 0)
+            )
+            col_esperado.metric(
+                "Valor esperado",
+                moeda(pendente_do_cliente(cliente_id))
+            )
+
+            valor_total = st.number_input(
+                "Valor total recebido (R$) *",
+                min_value=0.0,
+                value=None,
+                placeholder="Ex.: 150,00",
+                step=0.50,
+                format="%.2f",
+                key="acerto_valor"
+            )
+
+            alocacoes = {cliente_id: valor_total}
+            conferencia = [(cliente_id, valor_total)]
+
+        else:
+            clientes_selecionados = st.multiselect(
+                "Clientes relacionados ao depósito *",
+                options=ids_ordenados,
+                format_func=rotulo_cliente,
+                key="acerto_clientes"
+            )
+
+            valor_total = st.number_input(
+                "Valor total recebido (R$) *",
+                min_value=0.0,
+                value=None,
+                placeholder="Ex.: 300,00",
+                step=0.50,
+                format="%.2f",
+                key="acerto_valor"
+            )
+
+            for feira_id in clientes_selecionados:
+                valor_cliente = st.number_input(
+                    f"Valor referente a {feiras_por_id[feira_id]['nome']} "
+                    "(R$) *",
+                    min_value=0.0,
+                    value=None,
+                    placeholder=(
+                        f"Esperado: {moeda(pendente_do_cliente(feira_id))}"
+                    ),
+                    step=0.50,
+                    format="%.2f",
+                    key=f"acerto_aloc_{feira_id}"
+                )
+
+                alocacoes[feira_id] = valor_cliente
+                conferencia.append((feira_id, valor_cliente))
+
+            if clientes_selecionados:
+                soma_c = sum(
+                    centavos(v) for v in alocacoes.values() if v is not None
+                )
+                total_c = centavos(valor_total) if valor_total else 0
+
+                st.caption(
+                    f"Soma dos clientes: {moeda(soma_c / 100)} | "
+                    f"Diferença para o total recebido: "
+                    f"{moeda((total_c - soma_c) / 100)}"
+                )
+
+        divergencias = []
+
+        for feira_id, valor_informado in conferencia:
+            if valor_informado is None:
+                continue
+
+            esperado = pendente_do_cliente(feira_id)
+            diferenca_c = centavos(valor_informado) - centavos(esperado)
+
+            if diferenca_c != 0:
+                divergencias.append(
+                    f"{feiras_por_id[feira_id]['nome']}: informado "
+                    f"{moeda(valor_informado)}, esperado {moeda(esperado)} "
+                    f"(diferença de {moeda(diferenca_c / 100)})"
+                )
+
+        confirmou_divergencia = False
+
+        if divergencias:
+            st.warning(
+                "O valor informado não confere com o saldo pendente.  \n"
+                + "  \n".join(divergencias)
+            )
+
+            confirmou_divergencia = st.checkbox(
+                "Confirmo o registro mesmo com diferença em relação "
+                "ao saldo pendente.",
+                key="acerto_confirma_diferenca"
+            )
+
+        referencia = st.text_input(
+            "Referência",
+            placeholder="Ex.: Pix de 01/12, comprovante nº...",
+            key="acerto_referencia"
+        )
+
+        observacoes = st.text_area(
+            "Observações",
+            placeholder="Informações complementares sobre este acerto...",
+            key="acerto_observacoes"
+        )
+
+        st.caption("* Campos obrigatórios")
+        st.caption(
+            "O acerto representa a entrada do dinheiro e reduz o saldo a "
+            "receber. Ele não é uma venda e não aumenta o faturamento."
+        )
+
+        aviso_acerto = st.session_state.pop("aviso_acerto", None)
+
+        if aviso_acerto:
+            nivel_aviso, texto_aviso, detalhe_aviso = aviso_acerto
+            exibir_aviso = st.warning if nivel_aviso == "aviso" else st.error
+            exibir_aviso(texto_aviso)
+
+            if detalhe_aviso:
+                st.caption(detalhe_aviso)
+
+        salvando_acerto = trava_ativa("trava_salvar_acerto")
+
+        st.button(
+            "Processando acerto..." if salvando_acerto else "Registrar acerto",
+            type="primary",
+            use_container_width=True,
+            disabled=salvando_acerto,
+            key="botao_salvar_acerto",
+            on_click=solicitar_registro_acerto
+        )
+
+        if st.session_state.pop("salvar_acerto_solicitado", False):
+            try:
+                with st.spinner(
+                    "Registrando o acerto... aguarde, não clique novamente."
+                ):
+                    nivel, texto, detalhe = registrar_acerto(
+                        data_recebimento=data_recebimento,
+                        valor_total=valor_total,
+                        alocacoes=alocacoes,
+                        referencia=referencia,
+                        observacoes=observacoes,
+                        tem_divergencia=bool(divergencias),
+                        confirmou_divergencia=confirmou_divergencia
+                    )
+            finally:
+                st.session_state.pop("trava_salvar_acerto", None)
+
+            if nivel == "ok":
+                st.session_state.mensagem_financeiro = texto
+                st.session_state.limpar_novo_acerto = True
+                st.session_state.ir_lista_acertos = True
+            else:
+                st.session_state.aviso_acerto = (nivel, texto, detalhe)
+
+            st.rerun()
+
+
+def area_despesas(dados):
+    if st.session_state.get("limpar_nova_despesa", False):
+        for chave in [
+            "despesa_cliente", "despesa_descricao", "despesa_categoria",
+            "despesa_valor", "despesa_data", "despesa_observacoes"
+        ]:
+            st.session_state.pop(chave, None)
+
+        st.session_state.limpar_nova_despesa = False
+
+    if st.session_state.get("ir_lista_despesas", False):
+        st.session_state["secao_despesas"] = "Lista de despesas"
+        st.session_state.ir_lista_despesas = False
+
+    secao = st.radio(
+        "Despesas",
+        ["Lista de despesas", "Nova despesa"],
+        horizontal=True,
+        key="secao_despesas",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    feiras = dados["feiras"]
+    feiras_por_id = dados["feiras_por_id"]
+
+    if secao == "Lista de despesas":
+        st.subheader("Despesas registradas")
+
+        filtros = filtros_financeiros(
+            "fin_dp",
+            feiras,
+            com_categoria=True
+        )
+
+        if filtros is None:
+            return
+
+        despesas_filtradas = [
+            d for d in dados["despesas"]
+            if dentro_do_periodo(
+                data_para_date(d.get("data_despesa")),
+                filtros["inicio"],
+                filtros["fim"]
+            )
+            and (
+                not filtros["feira_id"]
+                or d.get("feira_id") == filtros["feira_id"]
+            )
+            and (
+                not filtros["categoria"]
+                or d.get("categoria") == filtros["categoria"]
+            )
+        ]
+
+        despesas_filtradas.sort(
+            key=lambda d: (
+                str(d.get("data_despesa") or ""),
+                str(d.get("criado_em") or "")
+            ),
+            reverse=True
+        )
+
+        total_c = sum(centavos(d.get("valor")) for d in despesas_filtradas)
+
+        col1, col2 = st.columns(2)
+        col1.metric("Total das despesas", moeda(total_c / 100))
+        col2.metric("Despesas no filtro", len(despesas_filtradas))
+
+        if despesas_filtradas:
+            with st.expander("Total por categoria"):
+                for categoria in CATEGORIAS_DESPESA:
+                    subtotal_c = sum(
+                        centavos(d.get("valor"))
+                        for d in despesas_filtradas
+                        if d.get("categoria") == categoria
+                    )
+
+                    if subtotal_c:
+                        st.write(
+                            f"{nome_categoria_despesa(categoria)}: "
+                            f"{moeda(subtotal_c / 100)}"
+                        )
+
+        st.divider()
+
+        if not despesas_filtradas:
+            st.info("Nenhuma despesa encontrada para os filtros selecionados.")
+            return
+
+        for despesa in despesas_filtradas:
+            with st.container(border=True):
+                col_info, col_valor = st.columns([3, 1])
+
+                with col_info:
+                    st.markdown(f"**{despesa.get('descricao') or 'Sem descrição'}**")
+
+                    cliente_texto = (
+                        feiras_por_id.get(despesa.get("feira_id"), {}).get(
+                            "nome", "Cliente não encontrado"
+                        )
+                        if despesa.get("feira_id")
+                        else "Sem cliente"
+                    )
+
+                    st.caption(
+                        f"{nome_categoria_despesa(despesa.get('categoria'))} • "
+                        f"{cliente_texto} • "
+                        f"{formatar_data_curta(despesa.get('data_despesa'))}"
+                    )
+
+                with col_valor:
+                    st.write(f"**{moeda(despesa.get('valor'))}**")
+
+                if despesa.get("observacoes"):
+                    st.caption(despesa["observacoes"])
+
+    else:
+        st.subheader("Registrar despesa")
+
+        if "despesa_data" not in st.session_state:
+            st.session_state["despesa_data"] = agora_brasil().date()
+
+        feiras_ordenadas = sorted(
+            feiras,
+            key=lambda f: (f.get("nome") or "").casefold()
+        )
+
+        feira_id = st.selectbox(
+            "Cliente (opcional)",
+            options=[None] + [f["id"] for f in feiras_ordenadas],
+            format_func=lambda item_id: (
+                "Sem cliente (despesa geral)"
+                if item_id is None
+                else feiras_por_id[item_id]["nome"]
+            ),
+            key="despesa_cliente"
+        )
+
+        descricao = st.text_input(
+            "Descrição *",
+            placeholder="Ex.: Combustível para a feira",
+            key="despesa_descricao"
+        )
+
+        col_categoria, col_valor, col_data = st.columns(3)
+
+        with col_categoria:
+            categoria = st.selectbox(
+                "Categoria *",
+                options=CATEGORIAS_DESPESA,
+                format_func=nome_categoria_despesa,
+                key="despesa_categoria"
+            )
+
+        with col_valor:
+            valor = st.number_input(
+                "Valor (R$) *",
+                min_value=0.0,
+                value=None,
+                placeholder="Ex.: 45,90",
+                step=0.50,
+                format="%.2f",
+                key="despesa_valor"
+            )
+
+        with col_data:
+            data_despesa = st.date_input(
+                "Data da despesa *",
+                format="DD/MM/YYYY",
+                key="despesa_data"
+            )
+
+        observacoes = st.text_area(
+            "Observações",
+            placeholder="Informações complementares sobre esta despesa...",
+            key="despesa_observacoes"
+        )
+
+        st.caption("* Campos obrigatórios")
+
+        aviso_despesa = st.session_state.pop("aviso_despesa", None)
+
+        if aviso_despesa:
+            nivel_aviso, texto_aviso, detalhe_aviso = aviso_despesa
+            exibir_aviso = st.warning if nivel_aviso == "aviso" else st.error
+            exibir_aviso(texto_aviso)
+
+            if detalhe_aviso:
+                st.caption(detalhe_aviso)
+
+        salvando_despesa = trava_ativa("trava_salvar_despesa")
+
+        st.button(
+            "Processando despesa..." if salvando_despesa else "Salvar despesa",
+            type="primary",
+            use_container_width=True,
+            disabled=salvando_despesa,
+            key="botao_salvar_despesa",
+            on_click=solicitar_registro_despesa
+        )
+
+        if st.session_state.pop("salvar_despesa_solicitada", False):
+            try:
+                with st.spinner(
+                    "Registrando a despesa... aguarde, não clique novamente."
+                ):
+                    nivel, texto, detalhe = registrar_despesa(
+                        feira_id=feira_id,
+                        descricao=descricao,
+                        categoria=categoria,
+                        valor=valor,
+                        data_despesa=data_despesa,
+                        observacoes=observacoes
+                    )
+            finally:
+                st.session_state.pop("trava_salvar_despesa", None)
+
+            if nivel == "ok":
+                st.session_state.mensagem_financeiro = texto
+                st.session_state.limpar_nova_despesa = True
+                st.session_state.ir_lista_despesas = True
+            else:
+                st.session_state.aviso_despesa = (nivel, texto, detalhe)
+
+            st.rerun()
+
+
+def modulo_financeiro():
+
+    mensagem = st.session_state.pop("mensagem_financeiro", None)
+
+    st.title("Financeiro")
+    st.caption(
+        "Acompanhe o faturamento, os valores recebidos, o saldo a receber "
+        "do Mano Down e as despesas."
+    )
+
+    if mensagem:
+        st.success(mensagem)
+
+    try:
+        dados = carregar_dados_financeiros()
+    except Exception as erro:
+        st.error(f"Não foi possível carregar os dados financeiros: {erro}")
+        return
+
+    secao = st.radio(
+        "Área de trabalho",
+        [
+            "Visão geral",
+            "Contas a receber",
+            "Acertos Mano Down",
+            "Despesas"
+        ],
+        horizontal=True,
+        key="secao_financeiro",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    if secao == "Visão geral":
+        area_visao_geral(dados)
+
+    elif secao == "Contas a receber":
+        area_contas_receber(dados)
+
+    elif secao == "Acertos Mano Down":
+        area_acertos(dados)
+
+    elif secao == "Despesas":
+        area_despesas(dados)
+
+
+# =====================================================
 # VISÃO GERAL
 # =====================================================
 
@@ -3120,6 +4626,10 @@ def tela_principal():
             "Estoque": (
                 "secao_estoque",
                 "Saldos de estoque"
+            ),
+            "Financeiro": (
+                "secao_financeiro",
+                "Visão geral"
             )
         }
 
@@ -3158,6 +4668,9 @@ def tela_principal():
 
     elif pagina == "Estoque":
         modulo_estoque()
+
+    elif pagina == "Financeiro":
+        modulo_financeiro()
 
     else:
         st.title(pagina)
