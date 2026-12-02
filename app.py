@@ -1,6 +1,8 @@
+import re
 import streamlit as st
 from supabase import create_client
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 # =====================================================
 # CONFIGURAÇÃO GERAL
@@ -65,6 +67,60 @@ def formatar_moeda(valor):
         .replace(".", ",")
         .replace("X", ".")
     )
+
+
+# =====================================================
+# FUSO HORÁRIO (BRASÍLIA)
+# =====================================================
+
+try:
+    FUSO_BRASIL = ZoneInfo("America/Sao_Paulo")
+except Exception:
+    # Alternativa caso o servidor não possua o banco de fusos (tzdata).
+    # O Brasil não adota horário de verão atualmente.
+    FUSO_BRASIL = timezone(timedelta(hours=-3), "America/Sao_Paulo")
+
+
+def agora_brasil():
+    return datetime.now(FUSO_BRASIL)
+
+
+def converter_para_brasilia(valor):
+    """
+    Converte um valor vindo do banco (texto ISO ou datetime) para o
+    horário de Brasília. Valores sem informação de fuso são tratados
+    como horário de Brasília.
+    """
+    if valor is None or valor == "":
+        return None
+
+    if isinstance(valor, datetime):
+        momento = valor
+    else:
+        texto = str(valor).strip().replace("Z", "+00:00")
+        # Normaliza a fração de segundos para 6 dígitos.
+        texto = re.sub(
+            r"(\.\d+)",
+            lambda m: (m.group(1) + "000000")[:7],
+            texto,
+            count=1
+        )
+        momento = datetime.fromisoformat(texto)
+
+    if momento.tzinfo is None:
+        return momento.replace(tzinfo=FUSO_BRASIL)
+
+    return momento.astimezone(FUSO_BRASIL)
+
+
+def formatar_data_hora_brasilia(valor, padrao="Não informada"):
+    if not valor:
+        return padrao
+
+    try:
+        return converter_para_brasilia(valor).strftime("%d/%m/%Y às %H:%M")
+    except Exception:
+        return str(valor)
 
 
 # =====================================================
@@ -1867,6 +1923,268 @@ def calcular_totais_venda(itens, canal):
 
     return total_praticado, valor_receber
 
+
+# Tempo máximo (em segundos) que uma trava de processamento é respeitada.
+# Evita que uma interrupção inesperada deixe o botão bloqueado para sempre.
+TEMPO_MAXIMO_TRAVA_SEGUNDOS = 120
+
+
+def trava_ativa(chave):
+    inicio = st.session_state.get(chave)
+
+    if inicio is None:
+        return False
+
+    if (agora_brasil() - inicio).total_seconds() > TEMPO_MAXIMO_TRAVA_SEGUNDOS:
+        st.session_state.pop(chave, None)
+        return False
+
+    return True
+
+
+def acionar_trava(chave):
+    """Tenta assumir a trava. Retorna False se já houver processamento."""
+    if trava_ativa(chave):
+        return False
+
+    st.session_state[chave] = agora_brasil()
+    return True
+
+
+def solicitar_salvamento_venda():
+    # Executado antes do reprocessamento da página: o botão já será
+    # exibido desabilitado e um segundo clique é ignorado.
+    if acionar_trava("trava_salvar_venda"):
+        st.session_state["salvar_venda_solicitado"] = True
+
+
+def solicitar_cancelamento(venda_id):
+    # Guarda o que foi preenchido no formulário no momento do envio. Assim o
+    # pedido é processado mesmo que a venda deixe de exibir o formulário
+    # (por exemplo, se foi cancelada em outra aba).
+    if acionar_trava("trava_cancelar_venda"):
+        st.session_state["cancelamento_solicitado"] = {
+            "venda_id": venda_id,
+            "motivo": st.session_state.get(
+                f"motivo_cancelamento_{venda_id}", ""
+            ),
+            "confirmado": bool(
+                st.session_state.get(
+                    f"confirmacao_cancelamento_{venda_id}", False
+                )
+            )
+        }
+
+
+def registrar_venda(
+    cliente_id,
+    canal,
+    tipo_registro,
+    data_hora_venda,
+    forma_pagamento,
+    observacoes,
+    itens_rascunho,
+    associacoes_por_id,
+    produtos_por_id
+):
+    """
+    Valida o estoque e grava a venda e seus itens, com rollback da venda
+    caso o registro dos itens falhe.
+
+    Não usa comandos de tela de propósito: assim o processo não pode ser
+    interrompido pelo Streamlit entre a gravação e a limpeza do rascunho.
+
+    Retorna (nivel, texto, detalhe), com nivel "ok", "aviso" ou "erro".
+    """
+    if not itens_rascunho:
+        return "aviso", "Adicione pelo menos um produto à venda.", None
+
+    # --- Validação do saldo atualizado do estoque ---
+    try:
+        movimentacoes_atualizadas = buscar_movimentacoes_estoque()
+        problemas_estoque = []
+
+        for item_rascunho in itens_rascunho:
+            associacao_item = associacoes_por_id.get(
+                item_rascunho["produto_feira_id"]
+            )
+            if not associacao_item:
+                problemas_estoque.append(
+                    "Uma associação de produto não foi encontrada."
+                )
+                continue
+
+            saldo_atual = calcular_saldo_estoque(
+                movimentacoes_atualizadas,
+                associacao_item["produto_id"],
+                "FEIRA",
+                cliente_id
+            )
+            if int(item_rascunho["quantidade"]) > saldo_atual:
+                nome_item = produtos_por_id.get(
+                    associacao_item["produto_id"], {}
+                ).get("nome", "Produto")
+                problemas_estoque.append(
+                    f"{nome_item}: solicitado {item_rascunho['quantidade']}, "
+                    f"disponível {saldo_atual}."
+                )
+
+        if problemas_estoque:
+            return (
+                "erro",
+                "Estoque insuficiente para registrar a venda. "
+                + " ".join(problemas_estoque),
+                None
+            )
+
+    except Exception as erro:
+        return (
+            "erro",
+            f"Não foi possível confirmar o saldo atualizado do estoque: {erro}",
+            None
+        )
+
+    dados_venda = {
+        "feira_id": cliente_id,
+        "canal": canal,
+        "tipo_registro": tipo_registro,
+        # Data e hora com fuso explícito (ex.: 2026-12-01T22:54:00-03:00).
+        "data_venda": data_hora_venda.isoformat(),
+        "forma_pagamento": forma_pagamento,
+        "observacoes": observacoes.strip() or None,
+        "status": "ATIVA"
+    }
+
+    try:
+        resposta_venda = (
+            supabase.table("vendas")
+            .insert(dados_venda)
+            .execute()
+        )
+
+        venda_criada = resposta_venda.data[0]
+        venda_id = venda_criada["id"]
+
+        dados_itens = []
+
+        for item in itens_rascunho:
+            dados_itens.append({
+                "venda_id": venda_id,
+                "produto_feira_id": item["produto_feira_id"],
+                "feira_id": cliente_id,
+                "quantidade": item["quantidade"],
+                "valor_base_unitario": item["valor_base_unitario"],
+                "preco_publico_unitario": item["preco_publico_unitario"],
+                "preco_praticado_unitario": item["preco_praticado_unitario"]
+            })
+
+        try:
+            (
+                supabase.table("itens_venda")
+                .insert(dados_itens)
+                .execute()
+            )
+
+        except Exception:
+            # Rollback: remove a venda criada sem itens.
+            try:
+                (
+                    supabase.table("vendas")
+                    .delete()
+                    .eq("id", venda_id)
+                    .execute()
+                )
+            except Exception:
+                return (
+                    "erro",
+                    "A venda foi criada, mas houve uma falha "
+                    "ao registrar seus itens. "
+                    f"Identificador da venda: {venda_id}",
+                    None
+                )
+
+            raise
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível registrar a venda. "
+            "Verifique os dados e o saldo disponível no estoque.",
+            str(erro)
+        )
+
+    # Sucesso: esvazia o rascunho imediatamente, o que também impede
+    # que um clique repetido registre a mesma venda novamente.
+    st.session_state.venda_itens_rascunho = []
+    # Mantém o mesmo cliente selecionado.
+    st.session_state.venda_cliente_anterior = cliente_id
+    st.session_state.venda_cliente_preservado = cliente_id
+
+    return (
+        "ok",
+        "Venda registrada com sucesso! "
+        "O estoque do cliente foi atualizado automaticamente.",
+        None
+    )
+
+
+def processar_cancelamento_venda(venda_id, motivo, confirmado):
+    """
+    Valida o formulário, confere a situação atual da venda e chama a RPC
+    cancelar_venda (sem alterações na sua implementação).
+
+    Retorna (nivel, texto), com nivel "ok", "aviso" ou "erro".
+    """
+    if not (motivo or "").strip():
+        return "aviso", "Informe o motivo do cancelamento."
+
+    if not confirmado:
+        return "aviso", "Marque a confirmação antes de cancelar a venda."
+
+    # Verifica a situação atual diretamente no banco.
+    try:
+        venda_atual = (
+            supabase.table("vendas")
+            .select("id, status")
+            .eq("id", venda_id)
+            .execute()
+            .data
+        )
+    except Exception as erro:
+        return "erro", f"Não foi possível verificar a situação da venda: {erro}"
+
+    if not venda_atual:
+        return "erro", "Venda não encontrada. Atualize a página e tente novamente."
+
+    status_atual = venda_atual[0].get("status")
+
+    if status_atual != "ATIVA":
+        if status_atual == "CANCELADA":
+            return "aviso", "Esta venda já foi cancelada. Nenhuma alteração foi feita."
+        return (
+            "aviso",
+            f"Esta venda não está ativa (situação: {status_atual}). "
+            "Nenhuma alteração foi feita."
+        )
+
+    try:
+        supabase.rpc(
+            "cancelar_venda",
+            {
+                "p_venda_id": venda_id,
+                "p_motivo_cancelamento": motivo.strip()
+            }
+        ).execute()
+
+    except Exception as erro:
+        return "erro", f"Não foi possível cancelar a venda: {erro}"
+
+    return (
+        "ok",
+        "Venda cancelada com sucesso. "
+        "O estoque foi atualizado pelo Supabase."
+    )
+
 # =====================================================
 # MÓDULO VENDAS
 # =====================================================
@@ -2026,13 +2344,27 @@ def modulo_vendas():
 
         col_cliente, col_canal = st.columns(2)
 
+        ids_clientes = [f["id"] for f in feiras]
+
+        # Restaura o cliente usado na última venda caso o campo tenha
+        # sido descartado pelo Streamlit (ex.: ao trocar de seção).
+        if (
+            "venda_cliente" not in st.session_state
+            and st.session_state.get("venda_cliente_preservado") in ids_clientes
+        ):
+            st.session_state["venda_cliente"] = st.session_state[
+                "venda_cliente_preservado"
+            ]
+
         with col_cliente:
             cliente_id = st.selectbox(
                 "Cliente *",
-                options=[f["id"] for f in feiras],
+                options=ids_clientes,
                 format_func=lambda item_id: feiras_por_id[item_id]["nome"],
                 key="venda_cliente"
             )
+
+        st.session_state["venda_cliente_preservado"] = cliente_id
 
         with col_canal:
             canal = st.selectbox(
@@ -2051,23 +2383,31 @@ def modulo_vendas():
             st.session_state.venda_itens_rascunho = []
             st.session_state.venda_cliente_anterior = cliente_id
 
+        # Sugere a data e o horário atuais de Brasília. O valor é definido
+        # uma única vez no estado da sessão para não mudar a cada reprocessamento.
+        agora = agora_brasil()
+
+        if "venda_data" not in st.session_state:
+            st.session_state["venda_data"] = agora.date()
+
+        if "venda_hora" not in st.session_state:
+            st.session_state["venda_hora"] = agora.time().replace(
+                second=0,
+                microsecond=0
+            )
+
         col_data, col_hora = st.columns(2)
 
         with col_data:
             data_venda = st.date_input(
                 "Data da venda *",
-                value=date.today(),
                 format="DD/MM/YYYY",
                 key="venda_data"
             )
 
         with col_hora:
             hora_venda = st.time_input(
-                "Horário",
-                value=datetime.now().time().replace(
-                    second=0,
-                    microsecond=0
-                ),
+                "Horário (Brasília)",
                 key="venda_hora"
             )
 
@@ -2407,140 +2747,64 @@ def modulo_vendas():
 
         st.caption("* Campos obrigatórios")
 
-        if st.button(
-            "Salvar venda",
+        aviso_salvar = st.session_state.pop("aviso_salvar_venda", None)
+
+        if aviso_salvar:
+            nivel_aviso, texto_aviso, detalhe_aviso = aviso_salvar
+            exibir_aviso = st.warning if nivel_aviso == "aviso" else st.error
+            exibir_aviso(texto_aviso)
+
+            if detalhe_aviso:
+                st.caption(detalhe_aviso)
+
+        salvando_venda = trava_ativa("trava_salvar_venda")
+
+        st.button(
+            "Processando venda..." if salvando_venda else "Salvar venda",
             type="primary",
-            use_container_width=True
-        ):
-            if not st.session_state.venda_itens_rascunho:
-                st.warning("Adicione pelo menos um produto à venda.")
+            use_container_width=True,
+            disabled=salvando_venda,
+            key="botao_salvar_venda",
+            on_click=solicitar_salvamento_venda
+        )
 
+        if st.session_state.pop("salvar_venda_solicitado", False):
+            data_hora_venda = datetime.combine(
+                data_venda,
+                hora_venda,
+                tzinfo=FUSO_BRASIL
+            )
+
+            try:
+                with st.spinner(
+                    "Registrando a venda... aguarde, não clique novamente."
+                ):
+                    nivel, texto, detalhe = registrar_venda(
+                        cliente_id=cliente_id,
+                        canal=canal,
+                        tipo_registro=tipo_registro,
+                        data_hora_venda=data_hora_venda,
+                        forma_pagamento=forma_pagamento,
+                        observacoes=observacoes,
+                        itens_rascunho=list(
+                            st.session_state.venda_itens_rascunho
+                        ),
+                        associacoes_por_id=associacoes_por_id,
+                        produtos_por_id=produtos_por_id
+                    )
+            finally:
+                st.session_state.pop("trava_salvar_venda", None)
+
+            if nivel == "ok":
+                st.session_state.limpar_venda = True
+                st.session_state.mensagem_vendas = texto
             else:
-                try:
-                    movimentacoes_atualizadas = buscar_movimentacoes_estoque()
-                    problemas_estoque = []
-
-                    for item_rascunho in st.session_state.venda_itens_rascunho:
-                        associacao_item = associacoes_por_id.get(
-                            item_rascunho["produto_feira_id"]
-                        )
-                        if not associacao_item:
-                            problemas_estoque.append("Uma associação de produto não foi encontrada.")
-                            continue
-
-                        saldo_atual = calcular_saldo_estoque(
-                            movimentacoes_atualizadas,
-                            associacao_item["produto_id"],
-                            "FEIRA",
-                            cliente_id
-                        )
-                        if int(item_rascunho["quantidade"]) > saldo_atual:
-                            nome_item = produtos_por_id.get(
-                                associacao_item["produto_id"], {}
-                            ).get("nome", "Produto")
-                            problemas_estoque.append(
-                                f"{nome_item}: solicitado {item_rascunho['quantidade']}, "
-                                f"disponível {saldo_atual}."
-                            )
-
-                    if problemas_estoque:
-                        st.error(
-                            "Estoque insuficiente para registrar a venda. "
-                            + " ".join(problemas_estoque)
-                        )
-                        st.stop()
-
-                except Exception as erro:
-                    st.error(f"Não foi possível confirmar o saldo atualizado do estoque: {erro}")
-                    st.stop()
-
-                data_hora_venda = datetime.combine(
-                    data_venda,
-                    hora_venda
+                st.session_state.aviso_salvar_venda = (
+                    nivel, texto, detalhe
                 )
 
-                dados_venda = {
-                    "feira_id": cliente_id,
-                    "canal": canal,
-                    "tipo_registro": tipo_registro,
-                    "data_venda": data_hora_venda.isoformat(),
-                    "forma_pagamento": forma_pagamento,
-                    "observacoes": observacoes.strip() or None,
-                    "status": "ATIVA"
-                }
-
-                try:
-                    resposta_venda = (
-                        supabase.table("vendas")
-                        .insert(dados_venda)
-                        .execute()
-                    )
-
-                    venda_criada = resposta_venda.data[0]
-                    venda_id = venda_criada["id"]
-
-                    dados_itens = []
-
-                    for item in st.session_state.venda_itens_rascunho:
-                        dados_itens.append({
-                            "venda_id": venda_id,
-                            "produto_feira_id": item["produto_feira_id"],
-                            "feira_id": cliente_id,
-                            "quantidade": item["quantidade"],
-                            "valor_base_unitario": item[
-                                "valor_base_unitario"
-                            ],
-                            "preco_publico_unitario": item[
-                                "preco_publico_unitario"
-                            ],
-                            "preco_praticado_unitario": item[
-                                "preco_praticado_unitario"
-                            ]
-                        })
-
-                    try:
-                        (
-                            supabase.table("itens_venda")
-                            .insert(dados_itens)
-                            .execute()
-                        )
-
-                    except Exception:
-                        try:
-                            (
-                                supabase.table("vendas")
-                                .delete()
-                                .eq("id", venda_id)
-                                .execute()
-                            )
-                        except Exception:
-                            st.error(
-                                "A venda foi criada, mas houve uma falha "
-                                "ao registrar seus itens. "
-                                f"Identificador da venda: {venda_id}"
-                            )
-                            return
-
-                        raise
-
-                    st.session_state.venda_itens_rascunho = []
-                    # Mantém o mesmo cliente selecionado para a próxima
-                    # renderização e limpa somente os demais campos da venda.
-                    st.session_state.venda_cliente_anterior = cliente_id
-                    st.session_state.limpar_venda = True
-                    st.session_state.mensagem_vendas = (
-                        "Venda registrada com sucesso! "
-                        "O estoque do cliente foi atualizado automaticamente."
-                    )
-
-                    st.rerun()
-
-                except Exception as erro:
-                    st.error(
-                        "Não foi possível registrar a venda. "
-                        "Verifique os dados e o saldo disponível no estoque."
-                    )
-                    st.caption(str(erro))
+            # Reprocessa a página para reabilitar o botão e exibir o resultado.
+            st.rerun()
 
     # -------------------------------------------------
     # LISTA DE VENDAS
@@ -2608,15 +2872,9 @@ def modulo_vendas():
                 venda["canal"]
             )
 
-            try:
-                data_texto = datetime.fromisoformat(
-                    venda["data_venda"].replace("Z", "+00:00")
-                ).strftime("%d/%m/%Y às %H:%M")
-            except Exception:
-                data_texto = venda.get(
-                    "data_venda",
-                    "Não informada"
-                )
+            data_texto = formatar_data_hora_brasilia(
+                venda.get("data_venda")
+            )
 
             with st.container(border=True):
                 col_titulo, col_status = st.columns([4, 1])
@@ -2710,50 +2968,87 @@ def modulo_vendas():
                         if venda.get("data_cancelamento"):
                             st.caption(
                                 "Data do cancelamento: "
-                                + str(venda["data_cancelamento"])
+                                + formatar_data_hora_brasilia(
+                                    venda["data_cancelamento"]
+                                )
                             )
 
-                if venda.get("status") == "ATIVA":
-                    with st.expander("Cancelar esta venda"):
-                        motivo = st.text_area(
-                            "Motivo do cancelamento *",
-                            key=f"motivo_cancelamento_{venda_id}",
-                            placeholder="Informe o motivo..."
-                        )
+                pedido_cancelamento = st.session_state.get(
+                    "cancelamento_solicitado"
+                )
 
-                        confirmar_cancelamento = st.checkbox(
-                            "Confirmo o cancelamento desta venda e a restauração do estoque.",
-                            key=f"confirmacao_cancelamento_{venda_id}"
-                        )
+                if (
+                    pedido_cancelamento
+                    and pedido_cancelamento["venda_id"] == venda_id
+                ):
+                    st.session_state.pop("cancelamento_solicitado", None)
 
-                        if st.button(
-                            "Cancelar venda",
-                            type="primary",
-                            key=f"cancelar_venda_{venda_id}",
-                            use_container_width=True
+                    try:
+                        with st.spinner(
+                            "Cancelando a venda e restaurando o "
+                            "estoque... aguarde."
                         ):
-                            if not motivo.strip():
-                                st.warning("Informe o motivo do cancelamento.")
-                            elif not confirmar_cancelamento:
-                                st.warning("Marque a confirmação antes de cancelar a venda.")
-                            else:
-                                try:
-                                    supabase.rpc(
-                                        "cancelar_venda",
-                                        {
-                                            "p_venda_id": venda_id,
-                                            "p_motivo_cancelamento": motivo.strip()
-                                        }
-                                    ).execute()
+                            nivel, texto = processar_cancelamento_venda(
+                                venda_id,
+                                pedido_cancelamento["motivo"],
+                                pedido_cancelamento["confirmado"]
+                            )
+                    finally:
+                        st.session_state.pop("trava_cancelar_venda", None)
 
-                                    st.session_state.mensagem_vendas = (
-                                        "Venda cancelada com sucesso. "
-                                        "O estoque foi atualizado pelo Supabase."
-                                    )
-                                    st.rerun()
+                    if nivel == "ok":
+                        st.session_state.mensagem_vendas = texto
+                    else:
+                        st.session_state[
+                            f"aviso_cancelamento_{venda_id}"
+                        ] = (nivel, texto)
 
-                                except Exception as erro:
-                                    st.error(f"Não foi possível cancelar a venda: {erro}")
+                    # Reprocessa a página para reabilitar o botão e
+                    # atualizar a situação da venda.
+                    st.rerun()
+
+                aviso_cancelamento = st.session_state.pop(
+                    f"aviso_cancelamento_{venda_id}", None
+                )
+
+                if aviso_cancelamento:
+                    nivel_aviso, texto_aviso = aviso_cancelamento
+                    exibir_aviso = (
+                        st.warning if nivel_aviso == "aviso" else st.error
+                    )
+                    exibir_aviso(texto_aviso)
+
+                if venda.get("status") == "ATIVA":
+                    cancelando = trava_ativa("trava_cancelar_venda")
+
+                    with st.expander(
+                        "Cancelar esta venda",
+                        expanded=bool(aviso_cancelamento)
+                    ):
+                        with st.form(f"form_cancelamento_{venda_id}"):
+                            motivo = st.text_area(
+                                "Motivo do cancelamento *",
+                                key=f"motivo_cancelamento_{venda_id}",
+                                placeholder="Informe o motivo..."
+                            )
+
+                            confirmar_cancelamento = st.checkbox(
+                                "Confirmo o cancelamento desta venda e a restauração do estoque.",
+                                key=f"confirmacao_cancelamento_{venda_id}"
+                            )
+
+                            st.form_submit_button(
+                                (
+                                    "Processando cancelamento..."
+                                    if cancelando
+                                    else "Confirmar cancelamento"
+                                ),
+                                type="primary",
+                                use_container_width=True,
+                                disabled=cancelando,
+                                on_click=solicitar_cancelamento,
+                                args=(venda_id,)
+                            )
 
 
 # =====================================================
