@@ -3621,6 +3621,507 @@ def registrar_despesa(
     return "ok", "Despesa registrada com sucesso!", None
 
 
+def limpar_chaves_estado(prefixo):
+    for chave in list(st.session_state.keys()):
+        if chave.startswith(prefixo):
+            st.session_state.pop(chave, None)
+
+
+def valores_iguais(a, b):
+    if a is None or b is None:
+        return a is None and b is None
+
+    if isinstance(a, (int, float)) or isinstance(b, (int, float)):
+        return centavos(a) == centavos(b)
+
+    return str(a)[:len(str(b))] == str(b)
+
+
+def atualizar_registro(tabela, registro_id, campos):
+    """Atualiza um registro e confirma que a alteração foi realmente aplicada."""
+    resposta = (
+        supabase.table(tabela)
+        .update(campos)
+        .eq("id", registro_id)
+        .execute()
+    )
+
+    if resposta.data:
+        return
+
+    atual = (
+        supabase.table(tabela)
+        .select("*")
+        .eq("id", registro_id)
+        .execute()
+        .data
+    )
+
+    if not atual:
+        raise Exception("Registro não encontrado.")
+
+    if all(valores_iguais(atual[0].get(c), v) for c, v in campos.items()):
+        return
+
+    raise Exception(
+        "A alteração não foi aplicada. Verifique as permissões (RLS) "
+        "da tabela no Supabase."
+    )
+
+
+def excluir_registro(tabela, coluna, valor):
+    """Exclui registros e confirma que eles realmente deixaram de existir."""
+    supabase.table(tabela).delete().eq(coluna, valor).execute()
+
+    restantes = (
+        supabase.table(tabela)
+        .select("id")
+        .eq(coluna, valor)
+        .execute()
+        .data
+    )
+
+    if restantes:
+        raise Exception(
+            "A exclusão não foi aplicada. Verifique as permissões (RLS) "
+            "da tabela no Supabase."
+        )
+
+
+def solicitar_acao_financeira(chave_trava, chave_pedido, pedido=True):
+    # Executado antes do reprocessamento da página: o botão já será
+    # exibido desabilitado e um segundo clique é ignorado.
+    if acionar_trava(chave_trava):
+        st.session_state[chave_pedido] = pedido
+
+
+def solicitar_exclusao_acerto(acerto_id):
+    solicitar_acao_financeira(
+        "trava_excluir_acerto",
+        "exclusao_acerto_solicitada",
+        {
+            "id": acerto_id,
+            "confirmado": bool(
+                st.session_state.get(
+                    f"confirmar_exclusao_acerto_{acerto_id}", False
+                )
+            )
+        }
+    )
+
+
+def solicitar_exclusao_despesa(despesa_id):
+    solicitar_acao_financeira(
+        "trava_excluir_despesa",
+        "exclusao_despesa_solicitada",
+        {
+            "id": despesa_id,
+            "confirmado": bool(
+                st.session_state.get(
+                    f"confirmar_exclusao_despesa_{despesa_id}", False
+                )
+            )
+        }
+    )
+
+
+def aplicar_estado_acerto(acerto_id, campos_acerto, alocacoes_novas):
+    """
+    Leva um acerto e as suas alocações ao estado desejado, na ordem que
+    respeita os gatilhos do banco (a soma das alocações nunca ultrapassa o
+    valor total do acerto):
+    1) remove clientes, 2) reduz valores, 3) atualiza o acerto,
+    4) aumenta valores, 5) inclui novos clientes.
+    """
+    atuais = (
+        supabase.table("acertos_md_feiras")
+        .select("*")
+        .eq("acerto_id", acerto_id)
+        .execute()
+        .data
+    )
+    atuais_por_cliente = {a["feira_id"]: a for a in atuais}
+
+    remover = [
+        a for feira_id, a in atuais_por_cliente.items()
+        if feira_id not in alocacoes_novas
+    ]
+    reduzir = []
+    aumentar = []
+    inserir = []
+
+    for feira_id, valor in alocacoes_novas.items():
+        if feira_id not in atuais_por_cliente:
+            inserir.append((feira_id, valor))
+            continue
+
+        atual = atuais_por_cliente[feira_id]
+
+        if centavos(valor) < centavos(atual["valor_alocado"]):
+            reduzir.append((atual, valor))
+        elif centavos(valor) > centavos(atual["valor_alocado"]):
+            aumentar.append((atual, valor))
+
+    for atual in remover:
+        excluir_registro("acertos_md_feiras", "id", atual["id"])
+
+    for atual, valor in reduzir:
+        atualizar_registro(
+            "acertos_md_feiras",
+            atual["id"],
+            {"valor_alocado": centavos(valor) / 100}
+        )
+
+    atualizar_registro("acertos_md", acerto_id, campos_acerto)
+
+    for atual, valor in aumentar:
+        atualizar_registro(
+            "acertos_md_feiras",
+            atual["id"],
+            {"valor_alocado": centavos(valor) / 100}
+        )
+
+    for feira_id, valor in inserir:
+        (
+            supabase.table("acertos_md_feiras")
+            .insert({
+                "acerto_id": acerto_id,
+                "feira_id": feira_id,
+                "valor_alocado": centavos(valor) / 100
+            })
+            .execute()
+        )
+
+
+def editar_acerto(
+    acerto_id,
+    data_recebimento,
+    valor_total,
+    alocacoes,
+    referencia,
+    observacoes
+):
+    """
+    Edita um acerto e suas alocações. Se algo falhar no meio do caminho,
+    tenta devolver o acerto ao estado original.
+    Retorna (nivel, texto, detalhe).
+    """
+    if valor_total is None or centavos(valor_total) <= 0:
+        return (
+            "aviso",
+            "Informe o valor total recebido, maior que zero.",
+            None
+        )
+
+    if not alocacoes:
+        return "aviso", "Selecione pelo menos um cliente.", None
+
+    if any(v is None or centavos(v) <= 0 for v in alocacoes.values()):
+        return (
+            "aviso",
+            "Informe o valor de cada cliente, maior que zero.",
+            None
+        )
+
+    total_c = centavos(valor_total)
+    alocado_c = sum(centavos(v) for v in alocacoes.values())
+
+    if alocado_c != total_c:
+        return (
+            "aviso",
+            "A soma dos valores dos clientes "
+            f"({moeda(alocado_c / 100)}) deve ser igual ao valor total "
+            f"recebido ({moeda(total_c / 100)}).",
+            None
+        )
+
+    try:
+        originais = (
+            supabase.table("acertos_md")
+            .select("*")
+            .eq("id", acerto_id)
+            .execute()
+            .data
+        )
+
+        if not originais:
+            return (
+                "erro",
+                "Acerto não encontrado. Atualize a página e tente novamente.",
+                None
+            )
+
+        original = originais[0]
+
+        alocacoes_originais = (
+            supabase.table("acertos_md_feiras")
+            .select("*")
+            .eq("acerto_id", acerto_id)
+            .execute()
+            .data
+        )
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível carregar o acerto para edição.",
+            str(erro)
+        )
+
+    campos_novos = {
+        "data_recebimento": data_recebimento.isoformat(),
+        "valor_total_recebido": total_c / 100,
+        "referencia": (referencia or "").strip() or None,
+        "observacoes": (observacoes or "").strip() or None
+    }
+
+    campos_originais = {
+        campo: original.get(campo)
+        for campo in (
+            "data_recebimento",
+            "valor_total_recebido",
+            "referencia",
+            "observacoes"
+        )
+    }
+
+    try:
+        aplicar_estado_acerto(acerto_id, campos_novos, alocacoes)
+
+    except Exception as erro:
+        try:
+            aplicar_estado_acerto(
+                acerto_id,
+                campos_originais,
+                {
+                    a["feira_id"]: a["valor_alocado"]
+                    for a in alocacoes_originais
+                }
+            )
+        except Exception:
+            return (
+                "erro",
+                "A edição falhou e não foi possível restaurar o acerto "
+                "automaticamente. Confira este acerto na lista antes de "
+                "continuar.",
+                str(erro)
+            )
+
+        return (
+            "erro",
+            "Não foi possível salvar as alterações do acerto. "
+            "Ele foi mantido como estava.",
+            str(erro)
+        )
+
+    return "ok", "Alterações do acerto salvas com sucesso!", None
+
+
+def excluir_acerto(acerto_id, confirmado):
+    """Exclui um acerto e suas alocações. Retorna (nivel, texto, detalhe)."""
+    if not confirmado:
+        return (
+            "aviso",
+            "Marque a confirmação para excluir o acerto.",
+            None
+        )
+
+    try:
+        existentes = (
+            supabase.table("acertos_md")
+            .select("id")
+            .eq("id", acerto_id)
+            .execute()
+            .data
+        )
+
+        if not existentes:
+            return (
+                "aviso",
+                "Este acerto já não existe. Nenhuma alteração foi feita.",
+                None
+            )
+
+        alocacoes_originais = (
+            supabase.table("acertos_md_feiras")
+            .select("*")
+            .eq("acerto_id", acerto_id)
+            .execute()
+            .data
+        )
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível carregar o acerto.",
+            str(erro)
+        )
+
+    try:
+        excluir_registro("acertos_md_feiras", "acerto_id", acerto_id)
+        excluir_registro("acertos_md", "id", acerto_id)
+
+    except Exception as erro:
+        try:
+            ainda_existe = (
+                supabase.table("acertos_md")
+                .select("id")
+                .eq("id", acerto_id)
+                .execute()
+                .data
+            )
+
+            if ainda_existe:
+                atuais = {
+                    a["feira_id"]
+                    for a in (
+                        supabase.table("acertos_md_feiras")
+                        .select("*")
+                        .eq("acerto_id", acerto_id)
+                        .execute()
+                        .data
+                    )
+                }
+
+                for alocacao in alocacoes_originais:
+                    if alocacao["feira_id"] not in atuais:
+                        (
+                            supabase.table("acertos_md_feiras")
+                            .insert({
+                                "acerto_id": acerto_id,
+                                "feira_id": alocacao["feira_id"],
+                                "valor_alocado": alocacao["valor_alocado"],
+                                "observacoes": alocacao.get("observacoes")
+                            })
+                            .execute()
+                        )
+        except Exception:
+            return (
+                "erro",
+                "A exclusão falhou e as associações do acerto podem não ter "
+                "sido restauradas. Confira este acerto na lista.",
+                str(erro)
+            )
+
+        return (
+            "erro",
+            "Não foi possível excluir o acerto. Ele foi mantido como estava.",
+            str(erro)
+        )
+
+    return "ok", "Acerto excluído com sucesso.", None
+
+
+def editar_despesa(
+    despesa_id,
+    feira_id,
+    descricao,
+    categoria,
+    valor,
+    data_despesa,
+    observacoes
+):
+    """Valida e salva as alterações de uma despesa."""
+    if not (descricao or "").strip():
+        return "aviso", "Informe a descrição da despesa.", None
+
+    if categoria not in CATEGORIAS_DESPESA:
+        return "aviso", "Selecione a categoria da despesa.", None
+
+    if valor is None or centavos(valor) <= 0:
+        return "aviso", "Informe um valor maior que zero.", None
+
+    try:
+        existentes = (
+            supabase.table("despesas")
+            .select("id")
+            .eq("id", despesa_id)
+            .execute()
+            .data
+        )
+
+        if not existentes:
+            return (
+                "erro",
+                "Despesa não encontrada. Atualize a página e tente novamente.",
+                None
+            )
+
+        atualizar_registro(
+            "despesas",
+            despesa_id,
+            {
+                "feira_id": feira_id,
+                "descricao": descricao.strip(),
+                "categoria": categoria,
+                "valor": centavos(valor) / 100,
+                "data_despesa": data_despesa.isoformat(),
+                "observacoes": (observacoes or "").strip() or None
+            }
+        )
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível salvar as alterações da despesa.",
+            str(erro)
+        )
+
+    return "ok", "Alterações da despesa salvas com sucesso!", None
+
+
+def excluir_despesa(despesa_id, confirmado):
+    """Exclui uma despesa. Retorna (nivel, texto, detalhe)."""
+    if not confirmado:
+        return (
+            "aviso",
+            "Marque a confirmação para excluir a despesa.",
+            None
+        )
+
+    try:
+        existentes = (
+            supabase.table("despesas")
+            .select("id")
+            .eq("id", despesa_id)
+            .execute()
+            .data
+        )
+
+        if not existentes:
+            return (
+                "aviso",
+                "Esta despesa já não existe. Nenhuma alteração foi feita.",
+                None
+            )
+
+        excluir_registro("despesas", "id", despesa_id)
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível excluir a despesa.",
+            str(erro)
+        )
+
+    return "ok", "Despesa excluída com sucesso.", None
+
+
+def exibir_aviso_financeiro(chave):
+    """Mostra (e consome) um aviso guardado no estado da sessão."""
+    aviso = st.session_state.pop(chave, None)
+
+    if not aviso:
+        return
+
+    nivel_aviso, texto_aviso, detalhe_aviso = aviso
+    exibir = st.warning if nivel_aviso == "aviso" else st.error
+    exibir(texto_aviso)
+
+    if detalhe_aviso:
+        st.caption(detalhe_aviso)
+
+
 def filtros_financeiros(prefixo, feiras, com_categoria=False):
     """
     Exibe os filtros de período, cliente e (opcionalmente) categoria.
@@ -3921,6 +4422,31 @@ def area_contas_receber(dados):
 
 
 def area_acertos(dados):
+    if st.session_state.pop("limpar_edicao_acerto", False):
+        limpar_chaves_estado("editar_acerto_")
+        limpar_chaves_estado("confirmar_exclusao_acerto_")
+
+    pedido_exclusao = st.session_state.pop("exclusao_acerto_solicitada", None)
+
+    if pedido_exclusao:
+        try:
+            with st.spinner("Excluindo o acerto... aguarde."):
+                nivel, texto, detalhe = excluir_acerto(
+                    pedido_exclusao["id"],
+                    pedido_exclusao["confirmado"]
+                )
+        finally:
+            st.session_state.pop("trava_excluir_acerto", None)
+
+        if nivel == "ok":
+            st.session_state.mensagem_financeiro = texto
+            st.session_state.limpar_edicao_acerto = True
+            st.session_state.ir_lista_acertos = True
+        else:
+            st.session_state.aviso_edicao_acerto = (nivel, texto, detalhe)
+
+        st.rerun()
+
     if st.session_state.get("limpar_novo_acerto", False):
         for chave in list(st.session_state.keys()):
             if chave.startswith("acerto_aloc_"):
@@ -3941,7 +4467,7 @@ def area_acertos(dados):
 
     secao = st.radio(
         "Acertos",
-        ["Lista de acertos", "Novo acerto"],
+        ["Lista de acertos", "Novo acerto", "Editar acerto"],
         horizontal=True,
         key="secao_acertos",
         label_visibility="collapsed"
@@ -4055,7 +4581,7 @@ def area_acertos(dados):
                 if acerto.get("observacoes"):
                     st.write(acerto["observacoes"])
 
-    else:
+    elif secao == "Novo acerto":
         st.subheader("Registrar acerto do Mano Down")
 
         if not feiras:
@@ -4280,8 +4806,251 @@ def area_acertos(dados):
 
             st.rerun()
 
+    else:
+        st.subheader("Editar acerto")
+
+        exibir_aviso_financeiro("aviso_edicao_acerto")
+
+        if not dados["acertos"]:
+            st.info("Não existem acertos para editar.")
+            return
+
+        acertos_por_id = dados["acertos_por_id"]
+        alocacoes_por_acerto = {}
+
+        for alocacao in dados["alocacoes"]:
+            alocacoes_por_acerto.setdefault(
+                alocacao["acerto_id"], []
+            ).append(alocacao)
+
+        acertos_ordenados = sorted(
+            dados["acertos"],
+            key=lambda a: (
+                str(a.get("data_recebimento") or ""),
+                str(a.get("criado_em") or "")
+            ),
+            reverse=True
+        )
+
+        def rotulo_acerto(item_id):
+            acerto_item = acertos_por_id[item_id]
+            nomes = ", ".join(
+                feiras_por_id.get(a["feira_id"], {}).get("nome", "?")
+                for a in alocacoes_por_acerto.get(item_id, [])
+            )
+            partes = [
+                formatar_data_curta(acerto_item.get("data_recebimento")),
+                moeda(acerto_item.get("valor_total_recebido"))
+            ]
+
+            if acerto_item.get("referencia"):
+                partes.append(acerto_item["referencia"])
+
+            if nomes:
+                partes.append(nomes)
+
+            return " — ".join(partes)
+
+        acerto_id = st.selectbox(
+            "Selecione o acerto",
+            options=[a["id"] for a in acertos_ordenados],
+            format_func=rotulo_acerto,
+            key="editar_acerto_id"
+        )
+
+        acerto = acertos_por_id[acerto_id]
+        alocacoes_atuais = alocacoes_por_acerto.get(acerto_id, [])
+        chave = str(acerto_id)
+
+        ids_ordenados = sorted(
+            [f["id"] for f in feiras],
+            key=lambda item_id: (
+                feiras_por_id[item_id].get("nome") or ""
+            ).casefold()
+        )
+
+        data_editada = st.date_input(
+            "Data do recebimento *",
+            value=(
+                data_para_date(acerto.get("data_recebimento"))
+                or agora_brasil().date()
+            ),
+            format="DD/MM/YYYY",
+            key=f"editar_acerto_data_{chave}"
+        )
+
+        valor_total_editado = st.number_input(
+            "Valor total recebido (R$) *",
+            min_value=0.0,
+            value=float(acerto.get("valor_total_recebido") or 0),
+            step=0.50,
+            format="%.2f",
+            key=f"editar_acerto_valor_{chave}"
+        )
+
+        clientes_editados = st.multiselect(
+            "Clientes relacionados ao depósito *",
+            options=ids_ordenados,
+            default=[
+                a["feira_id"] for a in alocacoes_atuais
+                if a["feira_id"] in feiras_por_id
+            ],
+            format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+            key=f"editar_acerto_clientes_{chave}"
+        )
+
+        valores_atuais = {
+            a["feira_id"]: float(a["valor_alocado"])
+            for a in alocacoes_atuais
+        }
+
+        alocacoes_editadas = {}
+
+        if len(clientes_editados) == 1:
+            alocacoes_editadas = {clientes_editados[0]: valor_total_editado}
+            st.caption(
+                "Com um único cliente, o valor dele é o próprio valor "
+                "total recebido."
+            )
+
+        else:
+            for feira_id in clientes_editados:
+                alocacoes_editadas[feira_id] = st.number_input(
+                    f"Valor referente a {feiras_por_id[feira_id]['nome']} "
+                    "(R$) *",
+                    min_value=0.0,
+                    value=valores_atuais.get(feira_id),
+                    placeholder="Ex.: 100,00",
+                    step=0.50,
+                    format="%.2f",
+                    key=f"editar_acerto_aloc_{chave}_{feira_id}"
+                )
+
+            if clientes_editados:
+                soma_c = sum(
+                    centavos(v)
+                    for v in alocacoes_editadas.values()
+                    if v is not None
+                )
+
+                st.caption(
+                    f"Soma dos clientes: {moeda(soma_c / 100)} | "
+                    f"Diferença para o total recebido: "
+                    f"{moeda((centavos(valor_total_editado) - soma_c) / 100)}"
+                )
+
+        referencia_editada = st.text_input(
+            "Referência",
+            value=acerto.get("referencia") or "",
+            key=f"editar_acerto_referencia_{chave}"
+        )
+
+        observacoes_editadas = st.text_area(
+            "Observações",
+            value=acerto.get("observacoes") or "",
+            key=f"editar_acerto_observacoes_{chave}"
+        )
+
+        st.caption("* Campos obrigatórios")
+        st.caption(
+            "Ao salvar, o saldo a receber dos clientes é recalculado "
+            "automaticamente."
+        )
+
+        editando = trava_ativa("trava_editar_acerto")
+
+        st.button(
+            "Processando alterações..." if editando else "Salvar alterações",
+            type="primary",
+            use_container_width=True,
+            disabled=editando,
+            key="botao_editar_acerto",
+            on_click=solicitar_acao_financeira,
+            args=("trava_editar_acerto", "edicao_acerto_solicitada")
+        )
+
+        if st.session_state.pop("edicao_acerto_solicitada", False):
+            try:
+                with st.spinner(
+                    "Salvando as alterações... aguarde, não clique novamente."
+                ):
+                    nivel, texto, detalhe = editar_acerto(
+                        acerto_id=acerto_id,
+                        data_recebimento=data_editada,
+                        valor_total=valor_total_editado,
+                        alocacoes=alocacoes_editadas,
+                        referencia=referencia_editada,
+                        observacoes=observacoes_editadas
+                    )
+            finally:
+                st.session_state.pop("trava_editar_acerto", None)
+
+            if nivel == "ok":
+                st.session_state.mensagem_financeiro = texto
+                st.session_state.limpar_edicao_acerto = True
+                st.session_state.ir_lista_acertos = True
+            else:
+                st.session_state.aviso_edicao_acerto = (
+                    nivel, texto, detalhe
+                )
+
+            st.rerun()
+
+        st.divider()
+
+        excluindo = trava_ativa("trava_excluir_acerto")
+
+        with st.expander("Excluir este acerto"):
+            st.warning(
+                "A exclusão é definitiva. O valor deixa de contar como "
+                "recebido e o saldo a receber dos clientes é recalculado."
+            )
+
+            with st.form(f"form_exclusao_acerto_{chave}"):
+                st.checkbox(
+                    "Confirmo a exclusão definitiva deste acerto.",
+                    key=f"confirmar_exclusao_acerto_{chave}"
+                )
+
+                st.form_submit_button(
+                    (
+                        "Excluindo..." if excluindo else "Excluir acerto"
+                    ),
+                    use_container_width=True,
+                    disabled=excluindo,
+                    on_click=solicitar_exclusao_acerto,
+                    args=(acerto_id,)
+                )
+
 
 def area_despesas(dados):
+    if st.session_state.pop("limpar_edicao_despesa", False):
+        limpar_chaves_estado("editar_despesa_")
+        limpar_chaves_estado("confirmar_exclusao_despesa_")
+
+    pedido_exclusao = st.session_state.pop(
+        "exclusao_despesa_solicitada", None
+    )
+
+    if pedido_exclusao:
+        try:
+            with st.spinner("Excluindo a despesa... aguarde."):
+                nivel, texto, detalhe = excluir_despesa(
+                    pedido_exclusao["id"],
+                    pedido_exclusao["confirmado"]
+                )
+        finally:
+            st.session_state.pop("trava_excluir_despesa", None)
+
+        if nivel == "ok":
+            st.session_state.mensagem_financeiro = texto
+            st.session_state.limpar_edicao_despesa = True
+            st.session_state.ir_lista_despesas = True
+        else:
+            st.session_state.aviso_edicao_despesa = (nivel, texto, detalhe)
+
+        st.rerun()
+
     if st.session_state.get("limpar_nova_despesa", False):
         for chave in [
             "despesa_cliente", "despesa_descricao", "despesa_categoria",
@@ -4297,7 +5066,7 @@ def area_despesas(dados):
 
     secao = st.radio(
         "Despesas",
-        ["Lista de despesas", "Nova despesa"],
+        ["Lista de despesas", "Nova despesa", "Editar despesa"],
         horizontal=True,
         key="secao_despesas",
         label_visibility="collapsed"
@@ -4399,7 +5168,7 @@ def area_despesas(dados):
                 if despesa.get("observacoes"):
                     st.caption(despesa["observacoes"])
 
-    else:
+    elif secao == "Nova despesa":
         st.subheader("Registrar despesa")
 
         if "despesa_data" not in st.session_state:
@@ -4508,6 +5277,184 @@ def area_despesas(dados):
                 st.session_state.aviso_despesa = (nivel, texto, detalhe)
 
             st.rerun()
+
+    else:
+        st.subheader("Editar despesa")
+
+        exibir_aviso_financeiro("aviso_edicao_despesa")
+
+        if not dados["despesas"]:
+            st.info("Não existem despesas para editar.")
+            return
+
+        despesas_por_id = {d["id"]: d for d in dados["despesas"]}
+
+        despesas_ordenadas = sorted(
+            dados["despesas"],
+            key=lambda d: (
+                str(d.get("data_despesa") or ""),
+                str(d.get("criado_em") or "")
+            ),
+            reverse=True
+        )
+
+        def rotulo_despesa(item_id):
+            despesa_item = despesas_por_id[item_id]
+
+            return (
+                f"{formatar_data_curta(despesa_item.get('data_despesa'))} — "
+                f"{despesa_item.get('descricao') or 'Sem descrição'} — "
+                f"{moeda(despesa_item.get('valor'))}"
+            )
+
+        despesa_id = st.selectbox(
+            "Selecione a despesa",
+            options=[d["id"] for d in despesas_ordenadas],
+            format_func=rotulo_despesa,
+            key="editar_despesa_id"
+        )
+
+        despesa = despesas_por_id[despesa_id]
+        chave = str(despesa_id)
+
+        feiras_ordenadas = sorted(
+            feiras,
+            key=lambda f: (f.get("nome") or "").casefold()
+        )
+
+        opcoes_cliente = [None] + [f["id"] for f in feiras_ordenadas]
+
+        cliente_atual = (
+            despesa.get("feira_id")
+            if despesa.get("feira_id") in feiras_por_id
+            else None
+        )
+
+        feira_editada = st.selectbox(
+            "Cliente (opcional)",
+            options=opcoes_cliente,
+            index=opcoes_cliente.index(cliente_atual),
+            format_func=lambda item_id: (
+                "Sem cliente (despesa geral)"
+                if item_id is None
+                else feiras_por_id[item_id]["nome"]
+            ),
+            key=f"editar_despesa_cliente_{chave}"
+        )
+
+        descricao_editada = st.text_input(
+            "Descrição *",
+            value=despesa.get("descricao") or "",
+            key=f"editar_despesa_descricao_{chave}"
+        )
+
+        col_categoria, col_valor, col_data = st.columns(3)
+
+        with col_categoria:
+            categoria_editada = st.selectbox(
+                "Categoria *",
+                options=CATEGORIAS_DESPESA,
+                index=(
+                    CATEGORIAS_DESPESA.index(despesa.get("categoria"))
+                    if despesa.get("categoria") in CATEGORIAS_DESPESA
+                    else 0
+                ),
+                format_func=nome_categoria_despesa,
+                key=f"editar_despesa_categoria_{chave}"
+            )
+
+        with col_valor:
+            valor_editado = st.number_input(
+                "Valor (R$) *",
+                min_value=0.0,
+                value=float(despesa.get("valor") or 0),
+                step=0.50,
+                format="%.2f",
+                key=f"editar_despesa_valor_{chave}"
+            )
+
+        with col_data:
+            data_editada = st.date_input(
+                "Data da despesa *",
+                value=(
+                    data_para_date(despesa.get("data_despesa"))
+                    or agora_brasil().date()
+                ),
+                format="DD/MM/YYYY",
+                key=f"editar_despesa_data_{chave}"
+            )
+
+        observacoes_editadas = st.text_area(
+            "Observações",
+            value=despesa.get("observacoes") or "",
+            key=f"editar_despesa_observacoes_{chave}"
+        )
+
+        st.caption("* Campos obrigatórios")
+
+        editando = trava_ativa("trava_editar_despesa")
+
+        st.button(
+            "Processando alterações..." if editando else "Salvar alterações",
+            type="primary",
+            use_container_width=True,
+            disabled=editando,
+            key="botao_editar_despesa",
+            on_click=solicitar_acao_financeira,
+            args=("trava_editar_despesa", "edicao_despesa_solicitada")
+        )
+
+        if st.session_state.pop("edicao_despesa_solicitada", False):
+            try:
+                with st.spinner(
+                    "Salvando as alterações... aguarde, não clique novamente."
+                ):
+                    nivel, texto, detalhe = editar_despesa(
+                        despesa_id=despesa_id,
+                        feira_id=feira_editada,
+                        descricao=descricao_editada,
+                        categoria=categoria_editada,
+                        valor=valor_editado,
+                        data_despesa=data_editada,
+                        observacoes=observacoes_editadas
+                    )
+            finally:
+                st.session_state.pop("trava_editar_despesa", None)
+
+            if nivel == "ok":
+                st.session_state.mensagem_financeiro = texto
+                st.session_state.limpar_edicao_despesa = True
+                st.session_state.ir_lista_despesas = True
+            else:
+                st.session_state.aviso_edicao_despesa = (
+                    nivel, texto, detalhe
+                )
+
+            st.rerun()
+
+        st.divider()
+
+        excluindo = trava_ativa("trava_excluir_despesa")
+
+        with st.expander("Excluir esta despesa"):
+            st.warning(
+                "A exclusão é definitiva e o valor deixa de contar "
+                "nas despesas e no resultado financeiro."
+            )
+
+            with st.form(f"form_exclusao_despesa_{chave}"):
+                st.checkbox(
+                    "Confirmo a exclusão definitiva desta despesa.",
+                    key=f"confirmar_exclusao_despesa_{chave}"
+                )
+
+                st.form_submit_button(
+                    "Excluindo..." if excluindo else "Excluir despesa",
+                    use_container_width=True,
+                    disabled=excluindo,
+                    on_click=solicitar_exclusao_despesa,
+                    args=(despesa_id,)
+                )
 
 
 def modulo_financeiro():
