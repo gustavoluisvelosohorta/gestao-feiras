@@ -4669,6 +4669,7 @@ def area_acertos(dados):
                 "Clientes relacionados ao depósito *",
                 options=ids_ordenados,
                 format_func=rotulo_cliente,
+                placeholder="Selecione um ou mais clientes",
                 key="acerto_clientes"
             )
 
@@ -4896,6 +4897,7 @@ def area_acertos(dados):
                 if a["feira_id"] in feiras_por_id
             ],
             format_func=lambda item_id: feiras_por_id[item_id]["nome"],
+            placeholder="Selecione um ou mais clientes",
             key=f"editar_acerto_clientes_{chave}"
         )
 
