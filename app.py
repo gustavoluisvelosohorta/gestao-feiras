@@ -161,6 +161,294 @@ def tela_login():
 
 
 # =====================================================
+# FUNÇÕES DE DUPLICAÇÃO
+# =====================================================
+
+# Dois pedidos de duplicação do mesmo registro dentro deste intervalo são
+# tratados como clique repetido.
+JANELA_DUPLICACAO_SEGUNDOS = 8
+
+
+def gerar_nome_copia(nome, nomes_existentes):
+    """
+    Gera "Nome - cópia"; se já existir, "Nome - cópia 2", "Nome - cópia 3"...
+    Ao duplicar uma cópia, parte do nome original (sem acumular sufixos).
+    """
+    base = re.sub(
+        r"\s+-\s+cópia(\s+\d+)?\s*$",
+        "",
+        (nome or "").strip(),
+        flags=re.IGNORECASE
+    )
+
+    usados = {(n or "").strip().casefold() for n in nomes_existentes}
+
+    candidato = f"{base} - cópia"
+    numero = 2
+
+    while candidato.casefold() in usados:
+        candidato = f"{base} - cópia {numero}"
+        numero += 1
+
+    return candidato
+
+
+def solicitar_duplicacao_produto():
+    solicitar_acao_financeira(
+        "trava_duplicar_produto",
+        "duplicacao_produto_solicitada",
+        {"origem_id": st.session_state.get("duplicar_produto_id")}
+    )
+
+
+def solicitar_duplicacao_cliente():
+    solicitar_acao_financeira(
+        "trava_duplicar_cliente",
+        "duplicacao_cliente_solicitada",
+        {
+            "origem_id": st.session_state.get("duplicar_cliente_id"),
+            "copiar": bool(
+                st.session_state.get("duplicar_cliente_copiar", True)
+            )
+        }
+    )
+
+
+def voltar_para_lista(chave_flag):
+    st.session_state[chave_flag] = True
+
+
+def duplicar_produto(origem_id):
+    """
+    Cria uma cópia independente do produto: ID novo (gerado pelo banco),
+    nome com " - cópia", código em branco (para respeitar a unicidade),
+    descrição e situação preservadas. O original não é alterado.
+    Retorna (nivel, texto, detalhe, novo_id).
+    """
+    assinatura = ("produto", str(origem_id))
+
+    if assinatura_recente(
+        "assinatura_duplicacao_produto",
+        assinatura,
+        JANELA_DUPLICACAO_SEGUNDOS
+    ):
+        return (
+            "aviso",
+            "Este produto acabou de ser duplicado. Aguarde alguns "
+            "segundos antes de duplicar novamente.",
+            None,
+            None
+        )
+
+    try:
+        origem = (
+            supabase.table("produtos")
+            .select("*")
+            .eq("id", origem_id)
+            .execute()
+            .data
+        )
+
+        if not origem:
+            return (
+                "erro",
+                "Produto não encontrado. Atualize a página e tente novamente.",
+                None,
+                None
+            )
+
+        origem = origem[0]
+        nomes = [p.get("nome") or "" for p in buscar_produtos()]
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível carregar os dados do produto.",
+            str(erro),
+            None
+        )
+
+    nome_novo = gerar_nome_copia(origem["nome"], nomes)
+
+    try:
+        resposta = (
+            supabase.table("produtos")
+            .insert({
+                "codigo": None,
+                "nome": nome_novo,
+                "descricao": origem.get("descricao"),
+                "ativo": origem.get("ativo", True)
+            })
+            .execute()
+        )
+
+        novo_id = resposta.data[0]["id"]
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível duplicar o produto.",
+            str(erro),
+            None
+        )
+
+    guardar_assinatura("assinatura_duplicacao_produto", assinatura)
+
+    return (
+        "ok",
+        f"Produto duplicado com sucesso! Você está editando "
+        f"\"{nome_novo}\". Informe o novo código (se usar) e ajuste "
+        "o nome e os demais dados.",
+        None,
+        novo_id
+    )
+
+
+def duplicar_cliente(origem_id, copiar_associacoes):
+    """
+    Cria uma cópia do cadastro do cliente (nome com " - cópia", local e
+    observações preservados, início hoje e término em branco) e, se
+    solicitado, copia os produtos associados com valores e quantidades
+    planejadas. Vendas, estoque, acertos e despesas NÃO são copiados.
+    Se algo falhar, a cópia é desfeita (rollback).
+    Retorna (nivel, texto, detalhe, novo_id).
+    """
+    assinatura = ("cliente", str(origem_id))
+
+    if assinatura_recente(
+        "assinatura_duplicacao_cliente",
+        assinatura,
+        JANELA_DUPLICACAO_SEGUNDOS
+    ):
+        return (
+            "aviso",
+            "Este cliente acabou de ser duplicado. Aguarde alguns "
+            "segundos antes de duplicar novamente.",
+            None,
+            None
+        )
+
+    try:
+        origem = (
+            supabase.table("feiras")
+            .select("*")
+            .eq("id", origem_id)
+            .execute()
+            .data
+        )
+
+        if not origem:
+            return (
+                "erro",
+                "Cliente não encontrado. Atualize a página e tente novamente.",
+                None,
+                None
+            )
+
+        origem = origem[0]
+        nomes = [f.get("nome") or "" for f in buscar_feiras()]
+
+        associacoes = []
+
+        if copiar_associacoes:
+            associacoes = (
+                supabase.table("produtos_feira")
+                .select("*")
+                .eq("feira_id", origem_id)
+                .execute()
+                .data
+            ) or []
+
+    except Exception as erro:
+        return (
+            "erro",
+            "Não foi possível carregar os dados do cliente.",
+            str(erro),
+            None
+        )
+
+    nome_novo = gerar_nome_copia(origem["nome"], nomes)
+    novo_id = None
+
+    try:
+        resposta = (
+            supabase.table("feiras")
+            .insert({
+                "nome": nome_novo,
+                "local": origem.get("local"),
+                "data_inicio": agora_brasil().date().isoformat(),
+                "data_fim": None,
+                "observacoes": origem.get("observacoes")
+            })
+            .execute()
+        )
+
+        novo_id = resposta.data[0]["id"]
+
+        if associacoes:
+            (
+                supabase.table("produtos_feira")
+                .insert([
+                    {
+                        "feira_id": novo_id,
+                        "produto_id": a["produto_id"],
+                        "valor_base_unitario": a["valor_base_unitario"],
+                        "percentual_acrescimo": a.get("percentual_acrescimo"),
+                        "preco_venda_publico": a["preco_venda_publico"],
+                        "quantidade_levada": a.get("quantidade_levada") or 0,
+                        "observacoes": a.get("observacoes")
+                    }
+                    for a in associacoes
+                ])
+                .execute()
+            )
+
+    except Exception as erro:
+        if novo_id is not None:
+            # Rollback: remove as associações e o cliente recém-criados.
+            try:
+                excluir_registro("produtos_feira", "feira_id", novo_id)
+                excluir_registro("feiras", "id", novo_id)
+            except Exception:
+                return (
+                    "erro",
+                    "A duplicação falhou e não foi possível desfazê-la por "
+                    f"completo. Confira o cliente \"{nome_novo}\" "
+                    f"(identificador: {novo_id}) na lista de clientes.",
+                    str(erro),
+                    None
+                )
+
+        return (
+            "erro",
+            "Não foi possível duplicar o cliente. "
+            "Nenhuma alteração foi mantida.",
+            str(erro),
+            None
+        )
+
+    guardar_assinatura("assinatura_duplicacao_cliente", assinatura)
+
+    if copiar_associacoes:
+        parte_produtos = (
+            f"{len(associacoes)} produto(s) associado(s) copiado(s). "
+        )
+    else:
+        parte_produtos = "Os produtos associados não foram copiados. "
+
+    return (
+        "ok",
+        "Cliente duplicado com sucesso! "
+        + parte_produtos
+        + f"Você está editando \"{nome_novo}\". Atenção: o estoque do "
+        "novo cliente começa zerado. Registre as entradas no módulo "
+        "Estoque antes de vender.",
+        None,
+        novo_id
+    )
+
+
+# =====================================================
 # MÓDULO CLIENTES
 # =====================================================
 
@@ -187,6 +475,36 @@ def modulo_feiras():
     if st.session_state.get("ir_lista_feiras", False):
         st.session_state["secao_feiras"] = "Lista de clientes"
         st.session_state.ir_lista_feiras = False
+
+    pedido_duplicacao = st.session_state.pop(
+        "duplicacao_cliente_solicitada", None
+    )
+
+    if pedido_duplicacao:
+        try:
+            with st.spinner("Duplicando o cliente... aguarde."):
+                nivel, texto, detalhe, novo_id = duplicar_cliente(
+                    pedido_duplicacao["origem_id"],
+                    pedido_duplicacao["copiar"]
+                )
+        finally:
+            st.session_state.pop("trava_duplicar_cliente", None)
+
+        if nivel == "ok":
+            st.session_state.mensagem_feiras = texto
+            st.session_state.abrir_edicao_cliente = novo_id
+        else:
+            st.session_state.aviso_duplicacao_cliente = (
+                nivel, texto, detalhe
+            )
+
+        st.rerun()
+
+    novo_cliente_id = st.session_state.pop("abrir_edicao_cliente", None)
+
+    if novo_cliente_id:
+        st.session_state["secao_feiras"] = "Editar cliente"
+        st.session_state["editar_cliente_id"] = novo_cliente_id
 
     mensagem = st.session_state.pop("mensagem_feiras", None)
 
@@ -220,7 +538,7 @@ def modulo_feiras():
 
     secao = st.radio(
         "Área de trabalho",
-        ["Lista de clientes", "Novo cliente", "Editar cliente"],
+        ["Lista de clientes", "Novo cliente", "Editar cliente", "Duplicar cliente"],
         horizontal=True,
         key="secao_feiras",
         label_visibility="collapsed"
@@ -360,10 +678,14 @@ def modulo_feiras():
         else:
             feira_por_id = {feira["id"]: feira for feira in feiras}
 
+            if st.session_state.get("editar_cliente_id") not in feira_por_id:
+                st.session_state.pop("editar_cliente_id", None)
+
             feira_id = st.selectbox(
                 "Selecione o cliente",
                 options=list(feira_por_id.keys()),
-                format_func=lambda item_id: feira_por_id[item_id]["nome"]
+                format_func=lambda item_id: feira_por_id[item_id]["nome"],
+                key="editar_cliente_id"
             )
 
             feira = feira_por_id[feira_id]
@@ -462,6 +784,95 @@ def modulo_feiras():
                     except Exception as erro:
                         st.error(f"Erro ao atualizar o cliente: {erro}")
 
+    elif secao == "Duplicar cliente":
+        st.subheader("Duplicar cliente")
+
+        exibir_aviso_financeiro("aviso_duplicacao_cliente")
+
+        if not feiras:
+            st.info("Cadastre um cliente para poder duplicá-lo.")
+        else:
+            feira_por_id = {feira["id"]: feira for feira in feiras}
+
+            if st.session_state.get("duplicar_cliente_id") not in feira_por_id:
+                st.session_state.pop("duplicar_cliente_id", None)
+
+            origem_id = st.selectbox(
+                "Cliente a duplicar",
+                options=list(feira_por_id.keys()),
+                format_func=lambda item_id: feira_por_id[item_id]["nome"],
+                key="duplicar_cliente_id"
+            )
+
+            try:
+                total_associacoes = len(
+                    supabase.table("produtos_feira")
+                    .select("id")
+                    .eq("feira_id", origem_id)
+                    .execute()
+                    .data or []
+                )
+            except Exception:
+                total_associacoes = None
+
+            st.info(
+                f"Você está duplicando: **{feira_por_id[origem_id]['nome']}**"
+            )
+
+            st.checkbox(
+                "Copiar também os produtos associados",
+                value=True,
+                key="duplicar_cliente_copiar"
+            )
+
+            if total_associacoes is None:
+                st.caption("Não foi possível contar os produtos associados.")
+            elif total_associacoes == 0:
+                st.caption("Este cliente ainda não possui produtos associados.")
+            else:
+                st.caption(
+                    f"Este cliente tem {total_associacoes} produto(s) "
+                    "associado(s). Serão copiados valores-base, percentuais, "
+                    "preços, quantidades planejadas e observações."
+                )
+
+            st.warning(
+                "**Atenção ao estoque:** o novo cliente começará com o "
+                "estoque zerado. Será necessário registrar as entradas no "
+                "módulo Estoque antes de realizar vendas."
+            )
+
+            st.caption(
+                "O novo cliente será criado como \"nome - cópia\", com data "
+                "de início de hoje e término em branco; ajuste na edição. "
+                "Vendas, movimentações de estoque, acertos e despesas não "
+                "são copiados."
+            )
+
+            duplicando = trava_ativa("trava_duplicar_cliente")
+
+            col_cancelar, col_duplicar = st.columns(2)
+
+            with col_cancelar:
+                st.button(
+                    "Cancelar",
+                    use_container_width=True,
+                    key="cancelar_duplicar_cliente",
+                    disabled=duplicando,
+                    on_click=voltar_para_lista,
+                    args=("ir_lista_feiras",)
+                )
+
+            with col_duplicar:
+                st.button(
+                    "Duplicando..." if duplicando else "Duplicar cliente",
+                    type="primary",
+                    use_container_width=True,
+                    key="botao_duplicar_cliente",
+                    disabled=duplicando,
+                    on_click=solicitar_duplicacao_cliente
+                )
+
 
 # =====================================================
 # MÓDULO PRODUTOS
@@ -481,6 +892,35 @@ def modulo_produtos():
     if st.session_state.get("ir_lista_produtos", False):
         st.session_state["secao_produtos"] = "Lista de produtos"
         st.session_state.ir_lista_produtos = False
+
+    pedido_duplicacao = st.session_state.pop(
+        "duplicacao_produto_solicitada", None
+    )
+
+    if pedido_duplicacao:
+        try:
+            with st.spinner("Duplicando o produto... aguarde."):
+                nivel, texto, detalhe, novo_id = duplicar_produto(
+                    pedido_duplicacao["origem_id"]
+                )
+        finally:
+            st.session_state.pop("trava_duplicar_produto", None)
+
+        if nivel == "ok":
+            st.session_state.mensagem_produtos = texto
+            st.session_state.abrir_edicao_produto = novo_id
+        else:
+            st.session_state.aviso_duplicacao_produto = (
+                nivel, texto, detalhe
+            )
+
+        st.rerun()
+
+    novo_produto_id = st.session_state.pop("abrir_edicao_produto", None)
+
+    if novo_produto_id:
+        st.session_state["secao_produtos"] = "Editar produto"
+        st.session_state["editar_produto_id"] = novo_produto_id
 
     mensagem = st.session_state.pop("mensagem_produtos", None)
 
@@ -511,7 +951,7 @@ def modulo_produtos():
 
     secao = st.radio(
         "Área de trabalho",
-        ["Lista de produtos", "Novo produto", "Editar produto"],
+        ["Lista de produtos", "Novo produto", "Editar produto", "Duplicar produto"],
         horizontal=True,
         key="secao_produtos",
         label_visibility="collapsed"
@@ -631,6 +1071,9 @@ def modulo_produtos():
                 produto["id"]: produto for produto in produtos
             }
 
+            if st.session_state.get("editar_produto_id") not in produto_por_id:
+                st.session_state.pop("editar_produto_id", None)
+
             produto_id = st.selectbox(
                 "Selecione o produto",
                 options=list(produto_por_id.keys()),
@@ -641,7 +1084,8 @@ def modulo_produtos():
                         if produto_por_id[item_id].get("codigo")
                         else ""
                     )
-                )
+                ),
+                key="editar_produto_id"
             )
 
             produto = produto_por_id[produto_id]
@@ -708,6 +1152,71 @@ def modulo_produtos():
                             "Verifique se o código já está sendo utilizado."
                         )
                         st.caption(str(erro))
+
+    elif secao == "Duplicar produto":
+        st.subheader("Duplicar produto")
+
+        exibir_aviso_financeiro("aviso_duplicacao_produto")
+
+        if not produtos:
+            st.info("Cadastre um produto para poder duplicá-lo.")
+        else:
+            produto_por_id = {
+                produto["id"]: produto for produto in produtos
+            }
+
+            if st.session_state.get("duplicar_produto_id") not in produto_por_id:
+                st.session_state.pop("duplicar_produto_id", None)
+
+            origem_id = st.selectbox(
+                "Produto a duplicar",
+                options=list(produto_por_id.keys()),
+                format_func=lambda item_id: (
+                    produto_por_id[item_id]["nome"] +
+                    (
+                        f" ({produto_por_id[item_id]['codigo']})"
+                        if produto_por_id[item_id].get("codigo")
+                        else ""
+                    )
+                ),
+                key="duplicar_produto_id"
+            )
+
+            st.info(
+                f"Você está duplicando: **{produto_por_id[origem_id]['nome']}**"
+            )
+
+            st.caption(
+                "A cópia será criada como \"nome - cópia\", com a mesma "
+                "descrição e a mesma situação (ativo ou inativo). O código "
+                "ficará em branco para evitar conflito, e o produto original "
+                "não será alterado. Depois de duplicar, a cópia abre na tela "
+                "de edição."
+            )
+
+            duplicando = trava_ativa("trava_duplicar_produto")
+
+            col_cancelar, col_duplicar = st.columns(2)
+
+            with col_cancelar:
+                st.button(
+                    "Cancelar",
+                    use_container_width=True,
+                    key="cancelar_duplicar_produto",
+                    disabled=duplicando,
+                    on_click=voltar_para_lista,
+                    args=("ir_lista_produtos",)
+                )
+
+            with col_duplicar:
+                st.button(
+                    "Duplicando..." if duplicando else "Duplicar produto",
+                    type="primary",
+                    use_container_width=True,
+                    key="botao_duplicar_produto",
+                    disabled=duplicando,
+                    on_click=solicitar_duplicacao_produto
+                )
 
 
 # =====================================================
@@ -3401,7 +3910,11 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
     }
 
 
-def assinatura_recente(chave_estado, assinatura):
+def assinatura_recente(
+    chave_estado,
+    assinatura,
+    janela=JANELA_DUPLICIDADE_SEGUNDOS
+):
     """Indica se um registro idêntico foi salvo há instantes (clique repetido)."""
     registro = st.session_state.get(chave_estado)
 
@@ -3413,10 +3926,7 @@ def assinatura_recente(chave_estado, assinatura):
     if assinatura_salva != assinatura:
         return False
 
-    return (
-        (agora_brasil() - momento).total_seconds()
-        <= JANELA_DUPLICIDADE_SEGUNDOS
-    )
+    return (agora_brasil() - momento).total_seconds() <= janela
 
 
 def guardar_assinatura(chave_estado, assinatura):
