@@ -123,6 +123,31 @@ def formatar_data_hora_brasilia(valor, padrao="Não informada"):
         return str(valor)
 
 
+def formatar_data_movimentacao(valor, padrao="Data não informada"):
+    """
+    Data (dd/mm/aaaa) de uma movimentação de estoque.
+    Registros antigos foram gravados à meia-noite sem fuso (interpretada
+    como UTC pelo banco): para eles a data é exibida como está, sem
+    conversão, para não recuar um dia. Registros novos são gravados ao
+    meio-dia de Brasília e convertidos normalmente.
+    """
+    if not valor:
+        return padrao
+
+    try:
+        momento = converter_para_brasilia(valor)
+        bruto = datetime.fromisoformat(
+            str(valor).strip().replace("Z", "+00:00")
+        ) if not isinstance(valor, datetime) else valor
+
+        if bruto.hour == 0 and bruto.minute == 0 and bruto.second == 0:
+            return bruto.strftime("%d/%m/%Y")
+
+        return momento.strftime("%d/%m/%Y")
+    except Exception:
+        return str(valor)
+
+
 # =====================================================
 # LOGIN
 # =====================================================
@@ -2182,7 +2207,7 @@ def modulo_estoque():
         with col_data:
             data_movimentacao = st.date_input(
                 "Data da movimentação",
-                value=date.today(),
+                value=agora_brasil().date(),
                 format="DD/MM/YYYY",
                 key="estoque_data"
             )
@@ -2216,7 +2241,8 @@ def modulo_estoque():
                     "quantidade": int(quantidade),
                     "data_movimentacao": datetime.combine(
                         data_movimentacao,
-                        time.min
+                        time(12, 0),
+                        tzinfo=FUSO_BRASIL
                     ).isoformat(),
                     "origem": origem,
                     "destino": destino,
@@ -2312,17 +2338,9 @@ def modulo_estoque():
                 movimento.get("feira_id"), {}
             )
 
-            data_texto = "Data não informada"
-
-            if movimento.get("data_movimentacao"):
-                try:
-                    data_texto = datetime.fromisoformat(
-                        movimento["data_movimentacao"].replace(
-                            "Z", "+00:00"
-                        )
-                    ).strftime("%d/%m/%Y")
-                except Exception:
-                    data_texto = movimento["data_movimentacao"]
+            data_texto = formatar_data_movimentacao(
+                movimento.get("data_movimentacao")
+            )
 
             with st.container(border=True):
                 st.markdown(
