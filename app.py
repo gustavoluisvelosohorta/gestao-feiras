@@ -6198,6 +6198,453 @@ def tela_inicio():
 
 
 # =====================================================
+# GERENCIAMENTO DE DADOS
+# =====================================================
+
+ESCOPO_LIMPEZA_DADOS = {
+    "VENDAS": "Vendas e itens (mantém movimentações manuais)",
+    "VENDAS_E_ESTOQUE": "Vendas, itens e todo o histórico de estoque",
+    "ESTOQUE": "Somente histórico de estoque",
+    "FINANCEIRO": "Financeiro (despesas, acertos e alocações)",
+    "ASSOCIACOES": "Todas as associações de produtos",
+    "CLIENTES_E_ASSOCIACOES": "Clientes e associações",
+    "PRODUTOS_E_ASSOCIACOES": "Produtos e associações",
+}
+
+
+def contar_registros(tabela, coluna=None, valor=None):
+    """Conta registros no Supabase sem depender do limite de linhas retornadas."""
+    consulta = supabase.table(tabela).select("id", count="exact", head=True)
+    if coluna is not None:
+        consulta = consulta.eq(coluna, valor)
+    resposta = consulta.execute()
+    return int(resposta.count or 0)
+
+
+def carregar_registros_tabela(tabela, ordenacao=None):
+    consulta = supabase.table(tabela).select("*")
+    if ordenacao:
+        consulta = consulta.order(ordenacao)
+    return consulta.execute().data or []
+
+
+def exibir_contagens_vinculos(titulo, contagens):
+    st.markdown(f"**{titulo}**")
+    colunas = st.columns(min(3, max(1, len(contagens))))
+    for indice, (rotulo, quantidade) in enumerate(contagens.items()):
+        with colunas[indice % len(colunas)]:
+            st.metric(rotulo, quantidade)
+
+
+def modulo_gerenciamento_dados():
+    st.title("Gerenciamento de dados")
+    st.caption(
+        "Exclusões individuais, limpeza seletiva e reset dos dados operacionais."
+    )
+    st.warning(
+        "As operações desta área podem ser irreversíveis. Confira os vínculos "
+        "e as quantidades antes de confirmar. A estrutura do aplicativo, as "
+        "configurações técnicas e sua conta de acesso não fazem parte do reset geral."
+    )
+
+    aba_individual, aba_limpeza, aba_reset = st.tabs([
+        "Registros individuais",
+        "Limpeza seletiva",
+        "Reset geral"
+    ])
+
+    with aba_individual:
+        st.subheader("Gerenciar um registro")
+        st.caption(
+            "Registros com histórico vinculado não são apagados isoladamente. "
+            "Use a limpeza seletiva quando for necessário remover um conjunto relacionado."
+        )
+
+        tipo = st.selectbox(
+            "Tipo de registro",
+            [
+                "Cliente",
+                "Produto",
+                "Associação de produto",
+                "Despesa",
+                "Acerto financeiro",
+                "Venda",
+                "Movimentação de estoque"
+            ],
+            key="ger_dados_tipo_individual"
+        )
+
+        try:
+            if tipo == "Cliente":
+                registros = buscar_feiras()
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há clientes cadastrados.")
+                else:
+                    selecionado = st.selectbox(
+                        "Cliente",
+                        list(mapa),
+                        format_func=lambda rid: mapa[rid].get("nome", "Sem nome"),
+                        key="ger_dados_cliente"
+                    )
+                    registro = mapa[selecionado]
+                    contagens = {
+                        "Associações": contar_registros("produtos_feira", "feira_id", selecionado),
+                        "Vendas": contar_registros("vendas", "feira_id", selecionado),
+                        "Itens de venda": contar_registros("itens_venda", "feira_id", selecionado),
+                        "Movimentações": contar_registros("movimentacoes_estoque", "feira_id", selecionado),
+                        "Despesas": contar_registros("despesas", "feira_id", selecionado),
+                        "Alocações de acerto": contar_registros("acertos_md_feiras", "feira_id", selecionado),
+                    }
+                    exibir_contagens_vinculos("Registros relacionados", contagens)
+                    total_vinculos = sum(contagens.values())
+                    if total_vinculos:
+                        st.error(
+                            "Este cliente possui histórico relacionado. A exclusão individual "
+                            "está bloqueada para evitar perda ou inconsistência de dados. "
+                            "Use a limpeza seletiva e revise os vínculos antes de prosseguir."
+                        )
+                    else:
+                        st.info("Nenhum vínculo foi encontrado. A exclusão individual está disponível.")
+                        confirmar = st.checkbox(
+                            f"Confirmo a exclusão do cliente ‘{registro.get('nome', '')}’.",
+                            key="ger_conf_cliente"
+                        )
+                        if st.button("Excluir cliente", type="primary", disabled=not confirmar):
+                            try:
+                                excluir_registro("feiras", "id", selecionado)
+                                st.success("Cliente excluído com sucesso.")
+                                st.rerun()
+                            except Exception as erro:
+                                st.error("Não foi possível excluir o cliente.")
+                                st.caption(str(erro))
+
+            elif tipo == "Produto":
+                registros = buscar_produtos()
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há produtos cadastrados.")
+                else:
+                    selecionado = st.selectbox(
+                        "Produto",
+                        list(mapa),
+                        format_func=lambda rid: mapa[rid].get("nome", "Sem nome"),
+                        key="ger_dados_produto"
+                    )
+                    registro = mapa[selecionado]
+                    contagens = {
+                        "Associações": contar_registros("produtos_feira", "produto_id", selecionado),
+                        "Movimentações": contar_registros("movimentacoes_estoque", "produto_id", selecionado),
+                    }
+                    exibir_contagens_vinculos("Registros relacionados", contagens)
+                    if sum(contagens.values()):
+                        st.error(
+                            "Este produto possui associações ou histórico de estoque. "
+                            "A exclusão individual está bloqueada."
+                        )
+                    else:
+                        st.info("Nenhum vínculo foi encontrado. A exclusão individual está disponível.")
+                        confirmar = st.checkbox(
+                            f"Confirmo a exclusão do produto ‘{registro.get('nome', '')}’.",
+                            key="ger_conf_produto"
+                        )
+                        if st.button("Excluir produto", type="primary", disabled=not confirmar):
+                            try:
+                                excluir_registro("produtos", "id", selecionado)
+                                st.success("Produto excluído com sucesso.")
+                                st.rerun()
+                            except Exception as erro:
+                                st.error("Não foi possível excluir o produto.")
+                                st.caption(str(erro))
+
+            elif tipo == "Associação de produto":
+                registros = carregar_registros_tabela("produtos_feira")
+                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_feiras()}
+                produtos = {r["id"]: r.get("nome", "Produto") for r in buscar_produtos()}
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há associações cadastradas.")
+                else:
+                    selecionado = st.selectbox(
+                        "Associação",
+                        list(mapa),
+                        format_func=lambda rid: (
+                            f"{produtos.get(mapa[rid].get('produto_id'), 'Produto')} — "
+                            f"{clientes.get(mapa[rid].get('feira_id'), 'Cliente')}"
+                        ),
+                        key="ger_dados_associacao"
+                    )
+                    registro = mapa[selecionado]
+                    qtd_itens = contar_registros("itens_venda", "produto_feira_id", selecionado)
+                    st.metric("Itens de venda vinculados", qtd_itens)
+                    if qtd_itens:
+                        st.error(
+                            "Esta associação já aparece em itens de venda. "
+                            "Não é possível apagá-la isoladamente sem comprometer o histórico."
+                        )
+                    else:
+                        confirmar = st.checkbox(
+                            "Confirmo a exclusão desta associação.",
+                            key="ger_conf_associacao"
+                        )
+                        if st.button("Excluir associação", type="primary", disabled=not confirmar):
+                            try:
+                                excluir_registro("produtos_feira", "id", selecionado)
+                                st.success("Associação excluída com sucesso.")
+                                st.rerun()
+                            except Exception as erro:
+                                st.error("Não foi possível excluir a associação.")
+                                st.caption(str(erro))
+
+            elif tipo == "Despesa":
+                registros = buscar_despesas()
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há despesas cadastradas.")
+                else:
+                    selecionado = st.selectbox(
+                        "Despesa",
+                        list(mapa),
+                        format_func=lambda rid: (
+                            f"{mapa[rid].get('descricao', 'Despesa')} — "
+                            f"{formatar_moeda(mapa[rid].get('valor'))}"
+                        ),
+                        key="ger_dados_despesa"
+                    )
+                    registro = mapa[selecionado]
+                    st.write(
+                        f"Data: {formatar_data(registro.get('data_despesa'))}  ·  "
+                        f"Categoria: {nome_categoria_despesa(registro.get('categoria'))}"
+                    )
+                    confirmar = st.checkbox("Confirmo a exclusão desta despesa.", key="ger_conf_despesa")
+                    if st.button("Excluir despesa", type="primary", disabled=not confirmar):
+                        nivel, mensagem, detalhe = excluir_despesa(selecionado, True)
+                        if nivel == "ok":
+                            st.success(mensagem)
+                            st.rerun()
+                        else:
+                            st.error(mensagem)
+                            if detalhe:
+                                st.caption(detalhe)
+
+            elif tipo == "Acerto financeiro":
+                registros = buscar_acertos_md()
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há acertos financeiros cadastrados.")
+                else:
+                    selecionado = st.selectbox(
+                        "Acerto",
+                        list(mapa),
+                        format_func=lambda rid: (
+                            f"{mapa[rid].get('referencia') or 'Acerto sem referência'} — "
+                            f"{formatar_moeda(mapa[rid].get('valor_total_recebido'))}"
+                        ),
+                        key="ger_dados_acerto"
+                    )
+                    qtd_alocacoes = contar_registros("acertos_md_feiras", "acerto_id", selecionado)
+                    st.metric("Alocações vinculadas", qtd_alocacoes)
+                    confirmar = st.checkbox(
+                        "Confirmo a exclusão do acerto e de suas alocações.",
+                        key="ger_conf_acerto"
+                    )
+                    if st.button("Excluir acerto", type="primary", disabled=not confirmar):
+                        nivel, mensagem, detalhe = excluir_acerto(selecionado, True)
+                        if nivel == "ok":
+                            st.success(mensagem)
+                            st.rerun()
+                        else:
+                            st.error(mensagem)
+                            if detalhe:
+                                st.caption(detalhe)
+
+            elif tipo == "Venda":
+                registros = buscar_vendas()
+                mapa = {r["id"]: r for r in registros}
+                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_feiras()}
+                if not registros:
+                    st.info("Não há vendas cadastradas.")
+                else:
+                    selecionado = st.selectbox(
+                        "Venda",
+                        list(mapa),
+                        format_func=lambda rid: (
+                            f"{clientes.get(mapa[rid].get('feira_id'), 'Cliente')} — "
+                            f"{formatar_data_hora_brasilia(mapa[rid].get('data_venda'))} — "
+                            f"{mapa[rid].get('status', 'Sem status')}"
+                        ),
+                        key="ger_dados_venda"
+                    )
+                    registro = mapa[selecionado]
+                    itens = [i for i in buscar_itens_venda() if i.get("venda_id") == selecionado]
+                    st.metric("Itens registrados", len(itens))
+                    st.info(
+                        "Vendas não são apagadas individualmente. Para preservar a "
+                        "rastreabilidade e corrigir o estoque, utilize o cancelamento da venda. "
+                        "A limpeza em lote de vendas está disponível na aba Limpeza seletiva."
+                    )
+                    if registro.get("status") == "ATIVA":
+                        motivo = st.text_input("Motivo do cancelamento", key="ger_dados_motivo_venda")
+                        confirmar = st.checkbox(
+                            "Confirmo o cancelamento desta venda e o estorno do estoque.",
+                            key="ger_conf_cancelar_venda"
+                        )
+                        if st.button("Cancelar venda", type="primary", disabled=not confirmar):
+                            nivel, mensagem = processar_cancelamento_venda(
+                                selecionado, motivo, True
+                            )
+                            if nivel == "ok":
+                                st.success(mensagem)
+                                st.rerun()
+                            else:
+                                st.error(mensagem)
+                    else:
+                        st.caption("Esta venda não está ativa e não pode ser cancelada novamente.")
+
+            elif tipo == "Movimentação de estoque":
+                registros = buscar_movimentacoes_estoque()
+                mapa = {r["id"]: r for r in registros}
+                if not registros:
+                    st.info("Não há movimentações de estoque cadastradas.")
+                else:
+                    selecionado = st.selectbox(
+                        "Movimentação",
+                        list(mapa),
+                        format_func=lambda rid: (
+                            f"{nome_tipo_movimentacao(mapa[rid].get('tipo'))} — "
+                            f"{mapa[rid].get('quantidade', 0)} unidade(s) — "
+                            f"{formatar_data_movimentacao(mapa[rid].get('data_movimentacao'))}"
+                        ),
+                        key="ger_dados_movimentacao"
+                    )
+                    registro = mapa[selecionado]
+                    st.info(
+                        "Movimentações não são apagadas isoladamente. Para corrigir um "
+                        "lançamento, registre uma movimentação de ajuste correspondente. "
+                        "Movimentações geradas por vendas são tratadas junto com a venda."
+                    )
+                    st.caption(
+                        f"Tipo: {nome_tipo_movimentacao(registro.get('tipo'))} · "
+                        f"Quantidade: {registro.get('quantidade', 0)} · "
+                        f"Origem: {registro.get('origem') or 'Não informada'} · "
+                        f"Destino: {registro.get('destino') or 'Não informado'}"
+                    )
+
+        except Exception as erro:
+            st.error("Não foi possível carregar os registros para gerenciamento.")
+            st.caption(str(erro))
+
+    with aba_limpeza:
+        st.subheader("Limpeza seletiva")
+        st.caption(
+            "Escolha um conjunto de dados. O Supabase verifica as dependências "
+            "e executa a limpeza em uma única transação."
+        )
+        escopo = st.selectbox(
+            "Conjunto de dados",
+            list(ESCOPO_LIMPEZA_DADOS),
+            format_func=lambda chave: ESCOPO_LIMPEZA_DADOS[chave],
+            key="ger_dados_escopo_seletivo"
+        )
+        try:
+            previa = supabase.rpc(
+                "gerenciar_dados_previa", {"p_escopo": escopo}
+            ).execute().data
+            if isinstance(previa, list) and previa:
+                previa = previa[0]
+            if not isinstance(previa, dict):
+                raise Exception("O Supabase não retornou uma prévia válida.")
+
+            st.markdown("**Resumo do que será afetado**")
+            excluidos = previa.get("registros", {})
+            if excluidos:
+                linhas = [f"- **{nome.replace('_', ' ').title()}:** {qtd}" for nome, qtd in excluidos.items()]
+                st.markdown("\n".join(linhas))
+            if previa.get("bloqueado"):
+                st.error(previa.get("motivo") or "Esta limpeza está bloqueada por dependências.")
+            else:
+                st.warning(
+                    "A operação é definitiva. Confira o resumo e confirme somente "
+                    "se deseja remover exatamente esses dados."
+                )
+                confirmar = st.checkbox(
+                    "Entendi quais registros serão removidos e desejo continuar.",
+                    key="ger_conf_limpeza_seletiva"
+                )
+                frase = st.text_input(
+                    "Digite EXCLUIR para confirmar",
+                    key="ger_frase_limpeza_seletiva"
+                )
+                if st.button(
+                    "Executar limpeza seletiva",
+                    type="primary",
+                    disabled=not (confirmar and frase.strip() == "EXCLUIR")
+                ):
+                    resposta = supabase.rpc(
+                        "gerenciar_dados_reset",
+                        {"p_escopo": escopo, "p_confirmacao": frase.strip()}
+                    ).execute().data
+                    st.success("Limpeza concluída. Os registros selecionados foram removidos.")
+                    st.json(resposta)
+        except Exception as erro:
+            st.error(
+                "Não foi possível carregar a prévia ou executar a limpeza seletiva. "
+                "Confira se o SQL de gerenciamento foi instalado no Supabase e se "
+                "o usuário autenticado possui as permissões necessárias."
+            )
+            st.caption(str(erro))
+
+    with aba_reset:
+        st.subheader("Reset geral dos dados operacionais")
+        st.error(
+            "Esta operação apaga todos os clientes, produtos, associações, vendas, "
+            "itens de venda, movimentações de estoque, despesas, acertos e alocações. "
+            "Não apaga sua conta de acesso nem a estrutura/configuração do aplicativo."
+        )
+        try:
+            previa = supabase.rpc(
+                "gerenciar_dados_previa", {"p_escopo": "RESET_GERAL"}
+            ).execute().data
+            if isinstance(previa, list) and previa:
+                previa = previa[0]
+            if not isinstance(previa, dict):
+                raise Exception("O Supabase não retornou uma prévia válida.")
+            st.markdown("**Registros que serão removidos**")
+            for nome, quantidade in previa.get("registros", {}).items():
+                st.write(f"- **{nome.replace('_', ' ').title()}:** {quantidade}")
+            st.warning(
+                "Recomendo exportar os dados antes de continuar. O reset não possui "
+                "desfazer e não deve ser usado como rotina de correção."
+            )
+            confirmar = st.checkbox(
+                "Confirmo que desejo apagar todos os dados operacionais listados.",
+                key="ger_conf_reset_geral"
+            )
+            frase = st.text_input(
+                "Digite RESETAR TUDO para confirmar",
+                key="ger_frase_reset_geral"
+            )
+            if st.button(
+                "Resetar todos os dados operacionais",
+                type="primary",
+                disabled=not (confirmar and frase.strip() == "RESETAR TUDO")
+            ):
+                resposta = supabase.rpc(
+                    "gerenciar_dados_reset",
+                    {"p_escopo": "RESET_GERAL", "p_confirmacao": frase.strip()}
+                ).execute().data
+                st.success("Reset geral concluído. A estrutura e sua conta foram preservadas.")
+                st.json(resposta)
+        except Exception as erro:
+            st.error(
+                "Não foi possível carregar a prévia ou executar o reset geral. "
+                "Confira se o SQL de gerenciamento foi instalado no Supabase e se "
+                "o usuário autenticado possui as permissões necessárias."
+            )
+            st.caption(str(erro))
+
+
+# =====================================================
 # APLICATIVO PRINCIPAL
 # =====================================================
 
@@ -6218,7 +6665,8 @@ def tela_principal():
             "Estoque",
             "Financeiro",
             "Relatórios",
-            "Configurações"
+            "Configurações",
+            "Gerenciamento de dados"
         ]
     )
 
@@ -6290,6 +6738,9 @@ def tela_principal():
 
     elif pagina == "Financeiro":
         modulo_financeiro()
+
+    elif pagina == "Gerenciamento de dados":
+        modulo_gerenciamento_dados()
 
     else:
         st.title(pagina)
