@@ -6020,21 +6020,163 @@ def modulo_financeiro():
 # VISÃO GERAL
 # =====================================================
 
+OPCOES_PERIODO_INICIO = [
+    "Este mês",
+    "Mês anterior",
+    "Últimos 30 dias",
+    "Todo o período"
+]
+
+
 def tela_inicio():
     st.title("Visão geral")
-    st.write("Bem-vindo ao sistema de gestão de clientes.")
-    st.divider()
+    st.caption("Resumo da operação, com os mesmos cálculos do módulo Financeiro.")
 
     try:
-        feiras = buscar_feiras()
-        st.metric("Clientes cadastrados", len(feiras))
+        dados = carregar_dados_financeiros()
+        produtos = buscar_produtos()
+        movimentacoes = buscar_movimentacoes_estoque()
     except Exception:
         st.warning("Não foi possível carregar os indicadores.")
+        return
 
-    st.info(
-        "Os indicadores de vendas e financeiro serão disponibilizados "
-        "conforme os módulos forem implementados."
+    contas = calcular_contas_receber(dados)
+
+    # ---------------- Alertas ----------------
+    alertas = []
+
+    produtos_negativos = [
+        p["nome"] for p in produtos
+        if calcular_saldo_estoque(movimentacoes, p["id"], "CENTRAL") < 0
+    ]
+
+    if produtos_negativos:
+        alertas.append(
+            "Saldo negativo no estoque central: "
+            + ", ".join(produtos_negativos)
+            + ". Confira as movimentações."
+        )
+
+    clientes_a_maior = [
+        dados["feiras_por_id"].get(c["feira_id"], {}).get(
+            "nome", "Cliente não encontrado"
+        )
+        for c in contas.values()
+        if c["situacao"] == "A_MAIOR"
+    ]
+
+    if clientes_a_maior:
+        alertas.append(
+            "Valor recebido do Mano Down maior que o devido em: "
+            + ", ".join(clientes_a_maior)
+            + ". Confira vendas canceladas ou acertos em duplicidade."
+        )
+
+    for alerta in alertas:
+        st.warning(alerta)
+
+    # ---------------- Período e indicadores ----------------
+    hoje = agora_brasil().date()
+
+    col_periodo, _ = st.columns([1, 2])
+
+    with col_periodo:
+        opcao_periodo = st.selectbox(
+            "Período",
+            OPCOES_PERIODO_INICIO,
+            key="inicio_periodo"
+        )
+
+    if opcao_periodo == "Todo o período":
+        inicio, fim = None, None
+    else:
+        inicio, fim = calcular_intervalo_periodo(opcao_periodo, hoje)
+        st.caption(
+            f"Período: {inicio.strftime('%d/%m/%Y')} "
+            f"a {fim.strftime('%d/%m/%Y')}"
+        )
+
+    resumo = calcular_visao_geral(dados, inicio, fim, None)
+
+    vendas_no_periodo = sum(
+        1 for v in dados["vendas"]
+        if v.get("status") == "ATIVA"
+        and dentro_do_periodo(venda_para_data(v), inicio, fim)
     )
+
+    st.divider()
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Faturamento bruto", moeda(resumo["faturamento"]))
+    col2.metric("Valores recebidos", moeda(resumo["recebido"]))
+    col3.metric("A receber do Mano Down", moeda(resumo["pendente_md"]))
+    col3.caption("Saldo atual, sem filtro de período.")
+
+    col4, col5, col6 = st.columns(3)
+    col4.metric("Total de despesas", moeda(resumo["despesas"]))
+    col5.metric("Resultado financeiro", moeda(resumo["resultado"]))
+    col5.caption("Valores recebidos menos despesas.")
+    col6.metric("Vendas no período", vendas_no_periodo)
+
+    st.divider()
+
+    # ---------------- Listas ----------------
+    col_pendentes, col_vendas = st.columns(2)
+
+    with col_pendentes:
+        st.subheader("Saldo a receber do Mano Down")
+
+        pendentes = sorted(
+            [c for c in contas.values() if c["situacao"] == "PENDENTE"],
+            key=lambda c: -c["pendente"]
+        )
+
+        if not pendentes:
+            st.info("Nenhum cliente com saldo pendente.")
+        else:
+            for conta in pendentes[:5]:
+                nome = dados["feiras_por_id"].get(conta["feira_id"], {}).get(
+                    "nome", "Cliente não encontrado"
+                )
+                st.write(f"**{nome}** — {moeda(conta['pendente'])}")
+
+            if len(pendentes) > 5:
+                st.caption(
+                    f"+ {len(pendentes) - 5} cliente(s). "
+                    "Veja todos em Financeiro > Contas a receber."
+                )
+
+    with col_vendas:
+        st.subheader("Últimas vendas")
+
+        def momento_da_venda(venda):
+            try:
+                return converter_para_brasilia(venda.get("data_venda"))
+            except Exception:
+                return None
+
+        ativas = [
+            v for v in dados["vendas"]
+            if v.get("status") == "ATIVA" and momento_da_venda(v) is not None
+        ]
+        ativas.sort(key=momento_da_venda, reverse=True)
+
+        if not ativas:
+            st.info("Nenhuma venda registrada.")
+        else:
+            for venda in ativas[:5]:
+                total, _ = calcular_totais_venda(
+                    dados["itens_por_venda"].get(venda["id"], []),
+                    venda.get("canal")
+                )
+                nome = dados["feiras_por_id"].get(venda["feira_id"], {}).get(
+                    "nome", "Cliente não encontrado"
+                )
+                st.write(f"**{nome}** — {moeda(total)}")
+                st.caption(
+                    f"{formatar_data_hora_brasilia(venda['data_venda'])} • "
+                    f"{nome_canal_venda(venda.get('canal'))}"
+                )
 
 
 # =====================================================
