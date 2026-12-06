@@ -7091,6 +7091,123 @@ SECOES_INICIAIS = {
     "Configurações": ("secao_configuracoes", "Gerenciamento de dados")
 }
 
+
+ESTILO_GLOBAL = """
+<style>
+/* Identidade visual compartilhada pelos módulos */
+:root {
+    --gc-accent: #4776A8;
+    --gc-accent-soft: rgba(71, 118, 168, 0.10);
+    --gc-border: rgba(128, 128, 128, 0.22);
+}
+
+/* Ritmo e largura de leitura */
+.main .block-container {
+    padding-top: 1.7rem;
+    padding-bottom: 3rem;
+}
+.main h1 {
+    font-size: clamp(1.65rem, 2.4vw, 2.05rem);
+    font-weight: 680;
+    letter-spacing: -0.035em;
+    margin-bottom: 0.25rem;
+}
+.main h2 {
+    font-size: 1.28rem;
+    font-weight: 640;
+    letter-spacing: -0.02em;
+}
+.main h3 {
+    font-size: 1.04rem;
+    font-weight: 630;
+}
+
+/* Campos */
+div[data-baseweb="input"] > div,
+div[data-baseweb="textarea"] > div,
+div[data-baseweb="select"] > div {
+    border-radius: 0.55rem;
+}
+div[data-testid="stForm"] {
+    border: 1px solid var(--gc-border);
+    border-radius: 0.8rem;
+    padding: 1.15rem 1.25rem;
+}
+
+/* Botões */
+.stButton > button,
+.stDownloadButton > button,
+.stFormSubmitButton > button {
+    border-radius: 0.55rem;
+    font-weight: 580;
+    transition: border-color 120ms ease, background 120ms ease;
+}
+.stButton > button[kind="primary"],
+.stFormSubmitButton > button[kind="primary"] {
+    background: var(--gc-accent);
+    border-color: var(--gc-accent);
+}
+.stButton > button:not([kind="primary"]):hover,
+.stDownloadButton > button:hover {
+    border-color: var(--gc-accent);
+    color: var(--gc-accent);
+}
+
+/* Métricas e áreas de dados */
+div[data-testid="stMetric"] {
+    padding: 0.15rem 0;
+}
+div[data-testid="stMetricLabel"] p {
+    font-size: 0.82rem;
+    font-weight: 560;
+}
+div[data-testid="stMetricValue"] {
+    font-size: clamp(1.3rem, 1.9vw, 1.75rem);
+    font-weight: 660;
+    letter-spacing: -0.035em;
+}
+div[data-testid="stDataFrame"],
+div[data-testid="stDataEditor"] {
+    border: 1px solid var(--gc-border);
+    border-radius: 0.7rem;
+    overflow: hidden;
+}
+
+/* Abas e divisores */
+button[data-baseweb="tab"] {
+    font-weight: 570;
+}
+div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+    background-color: var(--gc-accent);
+}
+hr {
+    border-color: var(--gc-border);
+}
+
+/* Navegação lateral */
+section[data-testid="stSidebar"] {
+    border-right: 1px solid var(--gc-border);
+}
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h1,
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {
+    letter-spacing: -0.025em;
+}
+
+/* Ajustes para telas menores */
+@media (max-width: 768px) {
+    .main .block-container {
+        padding-top: 1rem;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+    div[data-testid="stForm"] {
+        padding: 0.85rem;
+    }
+}
+</style>
+"""
+
+
 ESTILO_NAVEGACAO = """
 <style>
 /* Barra de abas: compatível com versões novas e antigas do Streamlit. */
@@ -7111,8 +7228,8 @@ ESTILO_NAVEGACAO = """
     display: none;
 }
 .st-key-nav_grupo label:has(input:checked) {
-    background: rgba(255, 75, 75, 0.10);
-    border-bottom: 3px solid #ff4b4b;
+    background: rgba(71, 118, 168, 0.10);
+    border-bottom: 3px solid #4776A8;
     font-weight: 600;
 }
 .st-key-nav_grupo label:hover {
@@ -7138,6 +7255,7 @@ def tela_principal():
             st.session_state.usuario_email = None
             st.rerun()
 
+    st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
     st.markdown(ESTILO_NAVEGACAO, unsafe_allow_html=True)
 
     grupo = st.radio(
