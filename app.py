@@ -3712,6 +3712,17 @@ def calcular_intervalo_periodo(opcao, hoje):
     if opcao == "Últimos 30 dias":
         return hoje - timedelta(days=29), hoje
 
+    if opcao == "Últimos 3 meses":
+        # Mês atual e os dois meses anteriores, do dia 1º até hoje.
+        mes = hoje.month - 2
+        ano = hoje.year
+
+        if mes <= 0:
+            mes += 12
+            ano -= 1
+
+        return date(ano, mes, 1), hoje
+
     return None, None
 
 
@@ -6042,8 +6053,144 @@ OPCOES_PERIODO_INICIO = [
     "Este mês",
     "Mês anterior",
     "Últimos 30 dias",
+    "Últimos 3 meses",
     "Todo o período"
 ]
+
+# Atalhos da Visão geral: (rótulo, grupo, módulo, seções a abrir).
+ATALHOS_INICIO = [
+    (
+        "Nova venda", "Vendas e estoque", "Vendas",
+        {"secao_vendas": "Nova venda"}
+    ),
+    (
+        "Registrar despesa", "Financeiro", "Financeiro",
+        {
+            "secao_financeiro": "Despesas",
+            "secao_despesas": "Nova despesa"
+        }
+    ),
+    (
+        "Registrar acerto", "Financeiro", "Financeiro",
+        {
+            "secao_financeiro": "Acertos Mano Down",
+            "secao_acertos": "Novo acerto"
+        }
+    ),
+    (
+        "Movimentar estoque", "Vendas e estoque", "Estoque",
+        {"secao_estoque": "Nova movimentação"}
+    ),
+    (
+        "Novo cliente", "Cadastros", "Clientes",
+        {"secao_feiras": "Novo cliente"}
+    ),
+]
+
+
+def ir_para_tela(grupo, modulo, secoes=None):
+    """Navega para um módulo (usado por atalhos); roda antes da página."""
+    st.session_state["nav_grupo"] = grupo
+    st.session_state[f"nav_modulo_{grupo}"] = modulo
+
+    if secoes:
+        st.session_state["destino_atalho"] = dict(secoes)
+
+
+def agregar_desempenho(dados, inicio, fim, produto_por_associacao):
+    """
+    Agrupa as vendas ativas do período por dia, por cliente e por produto.
+    Valores em centavos (faturamento = preço praticado).
+    """
+    por_dia = {}
+    por_cliente = {}
+    por_produto = {}
+
+    for venda in dados["vendas"]:
+        if venda.get("status") != "ATIVA":
+            continue
+
+        dia = venda_para_data(venda)
+
+        if not dentro_do_periodo(dia, inicio, fim):
+            continue
+
+        itens = dados["itens_por_venda"].get(venda["id"], [])
+        praticado, _ = calcular_totais_venda(itens, venda.get("canal"))
+        total_c = centavos(praticado)
+
+        if dia is not None:
+            por_dia[dia] = por_dia.get(dia, 0) + total_c
+
+        cliente = por_cliente.setdefault(
+            venda.get("feira_id"), {"faturamento_c": 0, "vendas": 0}
+        )
+        cliente["faturamento_c"] += total_c
+        cliente["vendas"] += 1
+
+        for item in itens:
+            quantidade = int(item.get("quantidade") or 0)
+            produto = por_produto.setdefault(
+                produto_por_associacao.get(item.get("produto_feira_id")),
+                {"quantidade": 0, "faturamento_c": 0}
+            )
+            produto["quantidade"] += quantidade
+            produto["faturamento_c"] += centavos(
+                float(item.get("preco_praticado_unitario") or 0) * quantidade
+            )
+
+    return por_dia, por_cliente, por_produto
+
+
+def serie_faturamento(por_dia, inicio, fim, hoje):
+    """
+    Série para o gráfico: diária (até 92 dias) ou mensal (períodos longos).
+    Dias sem venda aparecem com zero. Retorna lista de (rótulo, valor).
+    """
+    if not por_dia:
+        return []
+
+    primeiro = inicio or min(por_dia)
+    ultimo = min(fim or max(por_dia), max(hoje, max(por_dia)))
+
+    if (ultimo - primeiro).days > 92:
+        por_mes = {}
+        dia = primeiro.replace(day=1)
+
+        while dia <= ultimo:
+            por_mes[(dia.year, dia.month)] = 0
+            dia = (dia + timedelta(days=32)).replace(day=1)
+
+        for data, valor in por_dia.items():
+            por_mes[(data.year, data.month)] = (
+                por_mes.get((data.year, data.month), 0) + valor
+            )
+
+        return [
+            (f"{mes:02d}/{ano}", valor / 100)
+            for (ano, mes), valor in sorted(por_mes.items())
+        ]
+
+    serie = []
+    dia = primeiro
+
+    while dia <= ultimo:
+        serie.append((dia.strftime("%d/%m"), por_dia.get(dia, 0) / 100))
+        dia += timedelta(days=1)
+
+    return serie
+
+
+def top_com_outros(itens, limite=5):
+    """itens: lista de (nome, valor). Mantém os maiores e soma o resto."""
+    ordenados = sorted(itens, key=lambda i: -i[1])
+    topo = ordenados[:limite]
+    resto = sum(valor for _, valor in ordenados[limite:])
+
+    if resto > 0:
+        topo.append(("Outros", resto))
+
+    return topo
 
 
 def tela_inicio():
@@ -6054,11 +6201,24 @@ def tela_inicio():
         dados = carregar_dados_financeiros()
         produtos = buscar_produtos()
         movimentacoes = buscar_movimentacoes_estoque()
+        associacoes = (
+            supabase.table("produtos_feira")
+            .select("id, produto_id")
+            .execute()
+            .data
+        ) or []
     except Exception:
         st.warning("Não foi possível carregar os indicadores.")
         return
 
     contas = calcular_contas_receber(dados)
+    produtos_por_id = {p["id"]: p for p in produtos}
+    produto_por_associacao = {a["id"]: a["produto_id"] for a in associacoes}
+
+    def nome_cliente(feira_id):
+        return dados["feiras_por_id"].get(feira_id, {}).get(
+            "nome", "Cliente não encontrado"
+        )
 
     # ---------------- Alertas ----------------
     alertas = []
@@ -6076,9 +6236,7 @@ def tela_inicio():
         )
 
     clientes_a_maior = [
-        dados["feiras_por_id"].get(c["feira_id"], {}).get(
-            "nome", "Cliente não encontrado"
-        )
+        nome_cliente(c["feira_id"])
         for c in contas.values()
         if c["situacao"] == "A_MAIOR"
     ]
@@ -6093,17 +6251,34 @@ def tela_inicio():
     for alerta in alertas:
         st.warning(alerta)
 
+    # ---------------- Atalhos rápidos ----------------
+    st.markdown("**Atalhos rápidos**")
+
+    colunas_atalhos = st.columns(len(ATALHOS_INICIO))
+
+    for coluna, (rotulo, grupo, modulo, secoes) in zip(
+        colunas_atalhos, ATALHOS_INICIO
+    ):
+        with coluna:
+            st.button(
+                rotulo,
+                key=f"atalho_{rotulo}",
+                use_container_width=True,
+                on_click=ir_para_tela,
+                args=(grupo, modulo, secoes)
+            )
+
+    st.divider()
+
     # ---------------- Período e indicadores ----------------
     hoje = agora_brasil().date()
 
-    col_periodo, _ = st.columns([1, 2])
-
-    with col_periodo:
-        opcao_periodo = st.selectbox(
-            "Período",
-            OPCOES_PERIODO_INICIO,
-            key="inicio_periodo"
-        )
+    opcao_periodo = st.radio(
+        "Período",
+        OPCOES_PERIODO_INICIO,
+        horizontal=True,
+        key="inicio_periodo"
+    )
 
     if opcao_periodo == "Todo o período":
         inicio, fim = None, None
@@ -6116,13 +6291,11 @@ def tela_inicio():
 
     resumo = calcular_visao_geral(dados, inicio, fim, None)
 
-    vendas_no_periodo = sum(
-        1 for v in dados["vendas"]
-        if v.get("status") == "ATIVA"
-        and dentro_do_periodo(venda_para_data(v), inicio, fim)
+    por_dia, por_cliente, por_produto = agregar_desempenho(
+        dados, inicio, fim, produto_por_associacao
     )
 
-    st.divider()
+    vendas_no_periodo = sum(c["vendas"] for c in por_cliente.values())
 
     col1, col2, col3 = st.columns(3)
     col1.metric("Faturamento bruto", moeda(resumo["faturamento"]))
@@ -6135,6 +6308,164 @@ def tela_inicio():
     col5.metric("Resultado financeiro", moeda(resumo["resultado"]))
     col5.caption("Valores recebidos menos despesas.")
     col6.metric("Vendas no período", vendas_no_periodo)
+
+    st.divider()
+
+    # ---------------- Gráficos ----------------
+    col_grafico, col_rosca = st.columns([3, 2])
+
+    with col_grafico:
+        st.subheader("Faturamento ao longo do período")
+
+        serie = serie_faturamento(por_dia, inicio, fim, hoje)
+
+        if not serie:
+            st.info("Nenhuma venda no período.")
+        else:
+            st.vega_lite_chart(
+                {
+                    "data": {
+                        "values": [
+                            {"periodo": r, "valor": v} for r, v in serie
+                        ]
+                    },
+                    "mark": {"type": "bar", "cornerRadiusEnd": 3},
+                    "encoding": {
+                        "x": {
+                            "field": "periodo",
+                            "type": "ordinal",
+                            "sort": None,
+                            "title": None,
+                            "axis": {"labelAngle": -45}
+                        },
+                        "y": {
+                            "field": "valor",
+                            "type": "quantitative",
+                            "title": "Faturamento (R$)"
+                        },
+                        "tooltip": [
+                            {"field": "periodo", "title": "Período"},
+                            {
+                                "field": "valor",
+                                "title": "R$",
+                                "format": ",.2f"
+                            }
+                        ]
+                    }
+                },
+                use_container_width=True
+            )
+
+    with col_rosca:
+        st.subheader("Participação no faturamento")
+
+        visao_rosca = st.radio(
+            "Agrupar por",
+            ["Cliente", "Produto"],
+            horizontal=True,
+            key="inicio_rosca",
+            label_visibility="collapsed"
+        )
+
+        if visao_rosca == "Cliente":
+            base_rosca = [
+                (nome_cliente(fid), c["faturamento_c"] / 100)
+                for fid, c in por_cliente.items()
+            ]
+        else:
+            base_rosca = [
+                (
+                    produtos_por_id.get(pid, {}).get(
+                        "nome", "Produto não encontrado"
+                    ),
+                    p["faturamento_c"] / 100
+                )
+                for pid, p in por_produto.items()
+            ]
+
+        base_rosca = [(n, v) for n, v in base_rosca if v > 0]
+
+        if not base_rosca:
+            st.info("Nenhuma venda no período.")
+        else:
+            st.vega_lite_chart(
+                {
+                    "data": {
+                        "values": [
+                            {"nome": n, "valor": v}
+                            for n, v in top_com_outros(base_rosca)
+                        ]
+                    },
+                    "mark": {"type": "arc", "innerRadius": 55},
+                    "encoding": {
+                        "theta": {"field": "valor", "type": "quantitative"},
+                        "color": {
+                            "field": "nome",
+                            "type": "nominal",
+                            "title": None,
+                            "legend": {"orient": "bottom"}
+                        },
+                        "tooltip": [
+                            {"field": "nome", "title": "Nome"},
+                            {
+                                "field": "valor",
+                                "title": "R$",
+                                "format": ",.2f"
+                            }
+                        ]
+                    }
+                },
+                use_container_width=True
+            )
+
+    st.divider()
+
+    # ---------------- Desempenho ----------------
+    col_clientes, col_produtos = st.columns(2)
+
+    with col_clientes:
+        st.subheader("Melhores clientes no período")
+
+        melhores = sorted(
+            por_cliente.items(),
+            key=lambda i: -i[1]["faturamento_c"]
+        )[:5]
+
+        if not melhores:
+            st.info("Nenhuma venda no período.")
+        else:
+            maior = max(c["faturamento_c"] for _, c in melhores) or 1
+
+            for posicao, (fid, c) in enumerate(melhores, start=1):
+                st.write(
+                    f"**{posicao}. {nome_cliente(fid)}** — "
+                    f"{moeda(c['faturamento_c'] / 100)}"
+                )
+                st.progress(c["faturamento_c"] / maior)
+                st.caption(f"{c['vendas']} venda(s)")
+
+    with col_produtos:
+        st.subheader("Produtos mais vendidos")
+
+        mais_vendidos = sorted(
+            por_produto.items(),
+            key=lambda i: -i[1]["quantidade"]
+        )[:5]
+
+        if not mais_vendidos:
+            st.info("Nenhuma venda no período.")
+        else:
+            maior_qtd = max(p["quantidade"] for _, p in mais_vendidos) or 1
+
+            for posicao, (pid, p) in enumerate(mais_vendidos, start=1):
+                nome = produtos_por_id.get(pid, {}).get(
+                    "nome", "Produto não encontrado"
+                )
+                st.write(
+                    f"**{posicao}. {nome}** — {p['quantidade']} unidade(s)"
+                )
+                st.progress(p["quantidade"] / maior_qtd)
+                st.caption(f"Faturamento: {moeda(p['faturamento_c'] / 100)}")
 
     st.divider()
 
@@ -6153,10 +6484,10 @@ def tela_inicio():
             st.info("Nenhum cliente com saldo pendente.")
         else:
             for conta in pendentes[:5]:
-                nome = dados["feiras_por_id"].get(conta["feira_id"], {}).get(
-                    "nome", "Cliente não encontrado"
+                st.write(
+                    f"**{nome_cliente(conta['feira_id'])}** — "
+                    f"{moeda(conta['pendente'])}"
                 )
-                st.write(f"**{nome}** — {moeda(conta['pendente'])}")
 
             if len(pendentes) > 5:
                 st.caption(
@@ -6187,9 +6518,7 @@ def tela_inicio():
                     dados["itens_por_venda"].get(venda["id"], []),
                     venda.get("canal")
                 )
-                nome = dados["feiras_por_id"].get(venda["feira_id"], {}).get(
-                    "nome", "Cliente não encontrado"
-                )
+                nome = nome_cliente(venda["feira_id"])
                 st.write(f"**{nome}** — {moeda(total)}")
                 st.caption(
                     f"{formatar_data_hora_brasilia(venda['data_venda'])} • "
@@ -6724,67 +7053,61 @@ def modulo_configuracoes():
 # APLICATIVO PRINCIPAL
 # =====================================================
 
+GRUPOS_NAVEGACAO = {
+    "Visão geral": ["Visão geral"],
+    "Cadastros": ["Clientes", "Produtos", "Produtos por cliente"],
+    "Vendas e estoque": ["Vendas", "Estoque"],
+    "Financeiro": ["Financeiro"],
+    "Sistema": ["Relatórios", "Configurações"]
+}
+
+SECOES_INICIAIS = {
+    "Clientes": ("secao_feiras", "Lista de clientes"),
+    "Produtos": ("secao_produtos", "Lista de produtos"),
+    "Produtos por cliente": (
+        "secao_produtos_feira", "Lista de associações"
+    ),
+    "Vendas": ("secao_vendas", "Lista de vendas"),
+    "Estoque": ("secao_estoque", "Saldos de estoque"),
+    "Financeiro": ("secao_financeiro", "Visão geral"),
+    "Configurações": ("secao_configuracoes", "Gerenciamento de dados")
+}
+
+ESTILO_NAVEGACAO = """
+<style>
+/* Barra de abas: compatível com versões novas e antigas do Streamlit. */
+.st-key-nav_grupo [role="radiogroup"] {
+    gap: 0.25rem;
+    border-bottom: 2px solid rgba(128, 128, 128, 0.25);
+}
+.st-key-nav_grupo label[data-testid="stRadioOption"],
+.st-key-nav_grupo label[data-baseweb="radio"] {
+    padding: 0.55rem 1.1rem;
+    margin: 0;
+    border-radius: 0.5rem 0.5rem 0 0;
+    border-bottom: 3px solid transparent;
+    cursor: pointer;
+}
+.st-key-nav_grupo label[data-testid="stRadioOption"] > div > div:first-child,
+.st-key-nav_grupo label[data-baseweb="radio"] > div:first-child {
+    display: none;
+}
+.st-key-nav_grupo label:has(input:checked) {
+    background: rgba(255, 75, 75, 0.10);
+    border-bottom: 3px solid #ff4b4b;
+    font-weight: 600;
+}
+.st-key-nav_grupo label:hover {
+    background: rgba(128, 128, 128, 0.12);
+}
+</style>
+"""
+
+
 def tela_principal():
 
     st.sidebar.title("Gestão de Clientes")
     st.sidebar.caption(st.session_state.usuario_email)
-    st.sidebar.divider()
-
-    pagina = st.sidebar.radio(
-        "Navegação",
-        [
-            "Visão geral",
-            "Clientes",
-            "Produtos",
-            "Produtos por cliente",
-            "Vendas",
-            "Estoque",
-            "Financeiro",
-            "Relatórios",
-            "Configurações"
-        ]
-    )
-
-    pagina_anterior = st.session_state.get("pagina_anterior")
-
-    if pagina != pagina_anterior:
-        secoes_iniciais = {
-            "Clientes": (
-                "secao_feiras",
-                "Lista de clientes"
-            ),
-            "Produtos": (
-                "secao_produtos",
-                "Lista de produtos"
-            ),
-            "Produtos por cliente": (
-                "secao_produtos_feira",
-                "Lista de associações"
-            ),
-            "Vendas": (
-                "secao_vendas",
-                "Lista de vendas"
-            ),
-            "Estoque": (
-                "secao_estoque",
-                "Saldos de estoque"
-            ),
-            "Financeiro": (
-                "secao_financeiro",
-                "Visão geral"
-            ),
-            "Configurações": (
-                "secao_configuracoes",
-                "Gerenciamento de dados"
-            )
-        }
-
-        if pagina in secoes_iniciais:
-            chave_secao, valor_inicial = secoes_iniciais[pagina]
-            st.session_state[chave_secao] = valor_inicial
-
-        st.session_state["pagina_anterior"] = pagina
-
     st.sidebar.divider()
 
     if st.sidebar.button(
@@ -6796,6 +7119,45 @@ def tela_principal():
         finally:
             st.session_state.usuario_email = None
             st.rerun()
+
+    st.markdown(ESTILO_NAVEGACAO, unsafe_allow_html=True)
+
+    grupo = st.radio(
+        "Assunto",
+        list(GRUPOS_NAVEGACAO),
+        horizontal=True,
+        key="nav_grupo",
+        label_visibility="collapsed"
+    )
+
+    modulos = GRUPOS_NAVEGACAO[grupo]
+
+    if len(modulos) > 1:
+        pagina = st.radio(
+            "Módulo",
+            modulos,
+            horizontal=True,
+            key=f"nav_modulo_{grupo}",
+            label_visibility="collapsed"
+        )
+    else:
+        pagina = modulos[0]
+
+    pagina_anterior = st.session_state.get("pagina_anterior")
+
+    if pagina != pagina_anterior:
+        if pagina in SECOES_INICIAIS:
+            chave_secao, valor_inicial = SECOES_INICIAIS[pagina]
+            st.session_state[chave_secao] = valor_inicial
+
+        st.session_state["pagina_anterior"] = pagina
+
+    # Atalhos: abrem uma seção específica do módulo de destino.
+    destino = st.session_state.pop("destino_atalho", None)
+
+    if destino:
+        for chave, valor in destino.items():
+            st.session_state[chave] = valor
 
     if pagina == "Visão geral":
         tela_inicio()
