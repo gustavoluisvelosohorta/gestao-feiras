@@ -35,54 +35,23 @@ if "usuario_email" not in st.session_state:
 # =====================================================
 
 def buscar_feiras():
-    return buscar_todas_as_linhas("feiras", [("data_inicio", True)])
+    resposta = (
+        supabase.table("feiras")
+        .select("*")
+        .order("data_inicio", desc=True)
+        .execute()
+    )
+    return resposta.data
 
 
 def buscar_produtos():
-    return buscar_todas_as_linhas("produtos", [("nome", False)])
-
-
-# O Supabase devolve no máximo 1000 linhas por consulta. Para não perder
-# registros quando as tabelas crescerem, as leituras completas são feitas
-# em páginas.
-TAMANHO_PAGINA = 1000
-
-
-def buscar_todas_as_linhas(tabela, ordenacao=None, colunas="*"):
-    """
-    Lê todas as linhas de uma tabela, página a página.
-    ordenacao: lista de (coluna, decrescente). O "id" é acrescentado como
-    desempate para que a paginação seja estável.
-    """
-    linhas = []
-    inicio = 0
-
-    while True:
-        consulta = supabase.table(tabela).select(colunas)
-
-        for coluna, decrescente in (ordenacao or []):
-            consulta = consulta.order(coluna, desc=decrescente)
-
-        pagina = (
-            consulta
-            .order("id")
-            .range(inicio, inicio + TAMANHO_PAGINA - 1)
-            .execute()
-            .data
-        ) or []
-
-        linhas.extend(pagina)
-
-        if len(pagina) < TAMANHO_PAGINA:
-            break
-
-        inicio += TAMANHO_PAGINA
-
-    return linhas
-
-
-def buscar_associacoes(colunas="*"):
-    return buscar_todas_as_linhas("produtos_feira", colunas=colunas)
+    resposta = (
+        supabase.table("produtos")
+        .select("*")
+        .order("nome")
+        .execute()
+    )
+    return resposta.data
 
 
 def formatar_data(valor):
@@ -1309,7 +1278,12 @@ def modulo_produtos_feira():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = buscar_associacoes()
+        associacoes = (
+            supabase.table("produtos_feira")
+            .select("*")
+            .execute()
+            .data
+        )
 
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
@@ -1722,7 +1696,13 @@ def modulo_produtos_feira():
 # =====================================================
 
 def buscar_movimentacoes_estoque():
-    return buscar_todas_as_linhas("movimentacoes_estoque", [("data_movimentacao", True)])
+    resposta = (
+        supabase.table("movimentacoes_estoque")
+        .select("*")
+        .order("data_movimentacao", desc=True)
+        .execute()
+    )
+    return resposta.data
 
 
 def calcular_saldo_estoque(
@@ -2420,11 +2400,22 @@ def modulo_estoque():
 # =====================================================
 
 def buscar_vendas():
-    return buscar_todas_as_linhas("vendas", [("data_venda", True)])
+    resposta = (
+        supabase.table("vendas")
+        .select("*")
+        .order("data_venda", desc=True)
+        .execute()
+    )
+    return resposta.data
 
 
 def buscar_itens_venda():
-    return buscar_todas_as_linhas("itens_venda")
+    resposta = (
+        supabase.table("itens_venda")
+        .select("*")
+        .execute()
+    )
+    return resposta.data
 
 
 def nome_tipo_registro(tipo):
@@ -2794,7 +2785,12 @@ def modulo_vendas():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = buscar_associacoes()
+        associacoes = (
+            supabase.table("produtos_feira")
+            .select("*")
+            .execute()
+            .data
+        )
 
         vendas = buscar_vendas()
         itens_venda = buscar_itens_venda()
@@ -3619,15 +3615,32 @@ def nome_categoria_despesa(categoria):
 
 
 def buscar_acertos_md():
-    return buscar_todas_as_linhas("acertos_md", [("data_recebimento", True)])
+    resposta = (
+        supabase.table("acertos_md")
+        .select("*")
+        .order("data_recebimento", desc=True)
+        .execute()
+    )
+    return resposta.data
 
 
 def buscar_alocacoes_md():
-    return buscar_todas_as_linhas("acertos_md_feiras")
+    resposta = (
+        supabase.table("acertos_md_feiras")
+        .select("*")
+        .execute()
+    )
+    return resposta.data
 
 
 def buscar_despesas():
-    return buscar_todas_as_linhas("despesas", [("data_despesa", True)])
+    resposta = (
+        supabase.table("despesas")
+        .select("*")
+        .order("data_despesa", desc=True)
+        .execute()
+    )
+    return resposta.data
 
 
 def centavos(valor):
@@ -6181,16 +6194,60 @@ def top_com_outros(itens, limite=5):
 
 
 def tela_inicio():
+    """Dashboard gerencial: apresenta os indicadores sem alterar os cálculos."""
+    st.markdown(
+        """
+        <style>
+        .gc-dashboard-intro {
+            color: var(--text-color);
+            font-size: 0.94rem;
+            opacity: 0.76;
+            margin-top: -0.55rem;
+            margin-bottom: 1.1rem;
+        }
+        div[data-testid="stMetric"] {
+            padding: 0.15rem 0;
+        }
+        div[data-testid="stMetricLabel"] p {
+            font-size: 0.82rem;
+            font-weight: 550;
+        }
+        div[data-testid="stMetricValue"] {
+            font-size: clamp(1.35rem, 2vw, 1.85rem);
+            font-weight: 650;
+            letter-spacing: -0.035em;
+        }
+        .gc-section-caption {
+            color: var(--text-color);
+            opacity: 0.68;
+            font-size: 0.84rem;
+            margin-top: -0.55rem;
+            margin-bottom: 0.75rem;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
     st.title("Visão geral")
-    st.caption("Resumo da operação, com os mesmos cálculos do módulo Financeiro.")
+    st.markdown(
+        '<div class="gc-dashboard-intro">Acompanhe o desempenho das vendas, '
+        'os recebimentos, o resultado financeiro e a operação.</div>',
+        unsafe_allow_html=True
+    )
 
     try:
         dados = carregar_dados_financeiros()
         produtos = buscar_produtos()
         movimentacoes = buscar_movimentacoes_estoque()
-        associacoes = buscar_associacoes("id, produto_id")
+        associacoes = (
+            supabase.table("produtos_feira")
+            .select("id, produto_id")
+            .execute()
+            .data
+        ) or []
     except Exception:
-        st.warning("Não foi possível carregar os indicadores.")
+        st.warning("Não foi possível carregar os indicadores. Tente atualizar a página.")
         return
 
     contas = calcular_contas_receber(dados)
@@ -6202,9 +6259,8 @@ def tela_inicio():
             "nome", "Cliente não encontrado"
         )
 
-    # ---------------- Alertas ----------------
+    # Alertas operacionais
     alertas = []
-
     produtos_negativos = [
         p["nome"] for p in produtos
         if calcular_saldo_estoque(movimentacoes, p["id"], "CENTRAL") < 0
@@ -6222,7 +6278,6 @@ def tela_inicio():
         for c in contas.values()
         if c["situacao"] == "A_MAIOR"
     ]
-
     if clientes_a_maior:
         alertas.append(
             "Valor recebido do Mano Down maior que o devido em: "
@@ -6230,14 +6285,14 @@ def tela_inicio():
             + ". Confira vendas canceladas ou acertos em duplicidade."
         )
 
-    for alerta in alertas:
-        st.warning(alerta)
+    if alertas:
+        st.markdown("#### Atenção necessária")
+        for alerta in alertas:
+            st.warning(alerta)
 
-    # ---------------- Atalhos rápidos ----------------
-    st.markdown("**Atalhos rápidos**")
-
+    # Ações principais
+    st.markdown("#### Acesso rápido")
     colunas_atalhos = st.columns(len(ATALHOS_INICIO))
-
     for coluna, (rotulo, grupo, modulo, secoes) in zip(
         colunas_atalhos, ATALHOS_INICIO
     ):
@@ -6252,103 +6307,122 @@ def tela_inicio():
 
     st.divider()
 
-    # ---------------- Período e indicadores ----------------
+    # Período de análise
     hoje = agora_brasil().date()
-
-    opcao_periodo = st.radio(
-        "Período",
-        OPCOES_PERIODO_INICIO,
-        horizontal=True,
-        key="inicio_periodo"
-    )
+    col_periodo, col_contexto = st.columns([1.25, 3])
+    with col_periodo:
+        opcao_periodo = st.selectbox(
+            "Período de análise",
+            OPCOES_PERIODO_INICIO,
+            key="inicio_periodo"
+        )
 
     if opcao_periodo == "Todo o período":
         inicio, fim = None, None
+        texto_periodo = "Considerando todo o histórico disponível"
     else:
         inicio, fim = calcular_intervalo_periodo(opcao_periodo, hoje)
-        st.caption(
-            f"Período: {inicio.strftime('%d/%m/%Y')} "
-            f"a {fim.strftime('%d/%m/%Y')}"
+        texto_periodo = (
+            f"De {inicio.strftime('%d/%m/%Y')} a {fim.strftime('%d/%m/%Y')}"
         )
 
-    resumo = calcular_visao_geral(dados, inicio, fim, None)
+    with col_contexto:
+        st.markdown(" ")
+        st.caption(texto_periodo)
 
+    resumo = calcular_visao_geral(dados, inicio, fim, None)
     por_dia, por_cliente, por_produto = agregar_desempenho(
         dados, inicio, fim, produto_por_associacao
     )
-
     vendas_no_periodo = sum(c["vendas"] for c in por_cliente.values())
 
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Faturamento bruto", moeda(resumo["faturamento"]))
-    col2.metric("Valores recebidos", moeda(resumo["recebido"]))
-    col3.metric("A receber do Mano Down", moeda(resumo["pendente_md"]))
-    col3.caption("Saldo atual, sem filtro de período.")
+    # Indicadores principais
+    st.markdown("#### Indicadores do período")
+    st.caption("Valores calculados conforme as regras do módulo Financeiro.")
 
-    col4, col5, col6 = st.columns(3)
-    col4.metric("Total de despesas", moeda(resumo["despesas"]))
-    col5.metric("Resultado financeiro", moeda(resumo["resultado"]))
-    col5.caption("Valores recebidos menos despesas.")
-    col6.metric("Vendas no período", vendas_no_periodo)
+    indicadores = [
+        ("Faturamento bruto", moeda(resumo["faturamento"]), "Vendas ativas no período"),
+        ("Valores recebidos", moeda(resumo["recebido"]), "Vendas diretas + recebimentos do Mano Down"),
+        ("A receber do Mano Down", moeda(resumo["pendente_md"]), "Saldo atual acumulado, sem filtro de período"),
+        ("Despesas", moeda(resumo["despesas"]), "Despesas registradas no período"),
+        ("Resultado financeiro", moeda(resumo["resultado"]), "Recebimentos menos despesas"),
+        ("Vendas realizadas", f"{vendas_no_periodo:,}".replace(",", "."), "Quantidade de vendas ativas no período"),
+    ]
+
+    for linha in range(2):
+        colunas = st.columns(3)
+        for coluna, indicador in zip(colunas, indicadores[linha * 3:(linha + 1) * 3]):
+            rotulo, valor, apoio = indicador
+            with coluna:
+                with st.container(border=True):
+                    st.metric(rotulo, valor)
+                    st.caption(apoio)
+
+    # Composição dos recebimentos
+    st.markdown("#### Composição dos recebimentos")
+    col_direta, col_md, col_pendente = st.columns(3)
+    with col_direta:
+        with st.container(border=True):
+            st.caption("Vendas diretas")
+            st.subheader(moeda(resumo["recebido_diretas"]))
+            st.caption("Recebidas no registro da venda")
+    with col_md:
+        with st.container(border=True):
+            st.caption("Recebido do Mano Down")
+            st.subheader(moeda(resumo["recebido_md"]))
+            st.caption("Acertos alocados no período")
+    with col_pendente:
+        with st.container(border=True):
+            st.caption("Valor praticado no Mano Down")
+            st.subheader(moeda(resumo["md_praticado"]))
+            st.caption("Vendas do canal Mano Down no período")
 
     st.divider()
 
-    # ---------------- Gráficos ----------------
-    col_grafico, col_rosca = st.columns([3, 2])
+    # Gráficos
+    st.markdown("#### Desempenho das vendas")
+    col_grafico, col_rosca = st.columns([1.55, 1])
 
     with col_grafico:
-        st.subheader("Faturamento ao longo do período")
-
+        st.markdown("**Faturamento ao longo do período**")
+        st.markdown(
+            '<div class="gc-section-caption">Evolução das vendas ativas</div>',
+            unsafe_allow_html=True
+        )
         serie = serie_faturamento(por_dia, inicio, fim, hoje)
-
         if not serie:
-            st.info("Nenhuma venda no período.")
+            st.info("Nenhuma venda no período selecionado.")
         else:
             st.vega_lite_chart(
                 {
-                    "data": {
-                        "values": [
-                            {"periodo": r, "valor": v} for r, v in serie
-                        ]
-                    },
-                    "mark": {"type": "bar", "cornerRadiusEnd": 3},
+                    "data": {"values": [{"periodo": r, "valor": v} for r, v in serie]},
+                    "mark": {"type": "bar", "cornerRadiusEnd": 4, "color": "#4776A8"},
                     "encoding": {
                         "x": {
-                            "field": "periodo",
-                            "type": "ordinal",
-                            "sort": None,
+                            "field": "periodo", "type": "ordinal", "sort": None,
                             "title": None,
-                            "axis": {"labelAngle": -45}
+                            "axis": {"labelAngle": -35, "labelLimit": 110, "grid": False}
                         },
                         "y": {
-                            "field": "valor",
-                            "type": "quantitative",
-                            "title": "Faturamento (R$)"
+                            "field": "valor", "type": "quantitative",
+                            "title": "Faturamento (R$)", "axis": {"format": ",.0f", "grid": True}
                         },
                         "tooltip": [
                             {"field": "periodo", "title": "Período"},
-                            {
-                                "field": "valor",
-                                "title": "R$",
-                                "format": ",.2f"
-                            }
+                            {"field": "valor", "title": "Faturamento", "format": ",.2f"}
                         ]
-                    }
+                    },
+                    "config": {"view": {"stroke": None}, "axis": {"labelFontSize": 11, "titleFontSize": 11}}
                 },
                 use_container_width=True
             )
 
     with col_rosca:
-        st.subheader("Participação no faturamento")
-
+        st.markdown("**Participação no faturamento**")
         visao_rosca = st.radio(
-            "Agrupar por",
-            ["Cliente", "Produto"],
-            horizontal=True,
-            key="inicio_rosca",
-            label_visibility="collapsed"
+            "Agrupar por", ["Cliente", "Produto"], horizontal=True,
+            key="inicio_rosca", label_visibility="collapsed"
         )
-
         if visao_rosca == "Cliente":
             base_rosca = [
                 (nome_cliente(fid), c["faturamento_c"] / 100)
@@ -6356,157 +6430,119 @@ def tela_inicio():
             ]
         else:
             base_rosca = [
-                (
-                    produtos_por_id.get(pid, {}).get(
-                        "nome", "Produto não encontrado"
-                    ),
-                    p["faturamento_c"] / 100
-                )
+                (produtos_por_id.get(pid, {}).get("nome", "Produto não encontrado"),
+                 p["faturamento_c"] / 100)
                 for pid, p in por_produto.items()
             ]
-
         base_rosca = [(n, v) for n, v in base_rosca if v > 0]
-
         if not base_rosca:
-            st.info("Nenhuma venda no período.")
+            st.info("Não há faturamento para distribuir neste período.")
         else:
             st.vega_lite_chart(
                 {
-                    "data": {
-                        "values": [
-                            {"nome": n, "valor": v}
-                            for n, v in top_com_outros(base_rosca)
-                        ]
-                    },
-                    "mark": {"type": "arc", "innerRadius": 55},
+                    "data": {"values": [
+                        {"nome": n, "valor": v} for n, v in top_com_outros(base_rosca)
+                    ]},
+                    "mark": {"type": "arc", "innerRadius": 62, "outerRadius": 112},
                     "encoding": {
                         "theta": {"field": "valor", "type": "quantitative"},
                         "color": {
-                            "field": "nome",
-                            "type": "nominal",
-                            "title": None,
-                            "legend": {"orient": "bottom"}
+                            "field": "nome", "type": "nominal", "title": None,
+                            "legend": {"orient": "bottom", "labelLimit": 150}
                         },
                         "tooltip": [
                             {"field": "nome", "title": "Nome"},
-                            {
-                                "field": "valor",
-                                "title": "R$",
-                                "format": ",.2f"
-                            }
+                            {"field": "valor", "title": "Faturamento", "format": ",.2f"}
                         ]
-                    }
+                    },
+                    "config": {"view": {"stroke": None}}
                 },
                 use_container_width=True
             )
 
     st.divider()
 
-    # ---------------- Desempenho ----------------
+    # Rankings
+    st.markdown("#### Destaques do período")
     col_clientes, col_produtos = st.columns(2)
-
     with col_clientes:
-        st.subheader("Melhores clientes no período")
-
-        melhores = sorted(
-            por_cliente.items(),
-            key=lambda i: -i[1]["faturamento_c"]
-        )[:5]
-
-        if not melhores:
-            st.info("Nenhuma venda no período.")
-        else:
-            maior = max(c["faturamento_c"] for _, c in melhores) or 1
-
-            for posicao, (fid, c) in enumerate(melhores, start=1):
-                st.write(
-                    f"**{posicao}. {nome_cliente(fid)}** — "
-                    f"{moeda(c['faturamento_c'] / 100)}"
-                )
-                st.progress(c["faturamento_c"] / maior)
-                st.caption(f"{c['vendas']} venda(s)")
+        with st.container(border=True):
+            st.markdown("**Clientes com maior faturamento**")
+            melhores = sorted(
+                por_cliente.items(), key=lambda item: -item[1]["faturamento_c"]
+            )[:5]
+            if not melhores:
+                st.info("Nenhuma venda no período.")
+            else:
+                maior = max(c["faturamento_c"] for _, c in melhores) or 1
+                for posicao, (fid, c) in enumerate(melhores, start=1):
+                    st.write(f"**{posicao}. {nome_cliente(fid)}** — {moeda(c['faturamento_c'] / 100)}")
+                    st.progress(c["faturamento_c"] / maior)
+                    st.caption(f"{c['vendas']} venda(s)")
 
     with col_produtos:
-        st.subheader("Produtos mais vendidos")
+        with st.container(border=True):
+            st.markdown("**Produtos mais vendidos**")
+            mais_vendidos = sorted(
+                por_produto.items(), key=lambda item: -item[1]["quantidade"]
+            )[:5]
+            if not mais_vendidos:
+                st.info("Nenhuma venda no período.")
+            else:
+                maior_qtd = max(p["quantidade"] for _, p in mais_vendidos) or 1
+                for posicao, (pid, p) in enumerate(mais_vendidos, start=1):
+                    nome = produtos_por_id.get(pid, {}).get("nome", "Produto não encontrado")
+                    st.write(f"**{posicao}. {nome}** — {p['quantidade']} unidade(s)")
+                    st.progress(p["quantidade"] / maior_qtd)
+                    st.caption(f"Faturamento: {moeda(p['faturamento_c'] / 100)}")
 
-        mais_vendidos = sorted(
-            por_produto.items(),
-            key=lambda i: -i[1]["quantidade"]
-        )[:5]
-
-        if not mais_vendidos:
-            st.info("Nenhuma venda no período.")
-        else:
-            maior_qtd = max(p["quantidade"] for _, p in mais_vendidos) or 1
-
-            for posicao, (pid, p) in enumerate(mais_vendidos, start=1):
-                nome = produtos_por_id.get(pid, {}).get(
-                    "nome", "Produto não encontrado"
-                )
-                st.write(
-                    f"**{posicao}. {nome}** — {p['quantidade']} unidade(s)"
-                )
-                st.progress(p["quantidade"] / maior_qtd)
-                st.caption(f"Faturamento: {moeda(p['faturamento_c'] / 100)}")
-
-    st.divider()
-
-    # ---------------- Listas ----------------
+    # Pendências e atividade recente
+    st.markdown("#### Acompanhamento da operação")
     col_pendentes, col_vendas = st.columns(2)
-
     with col_pendentes:
-        st.subheader("Saldo a receber do Mano Down")
-
-        pendentes = sorted(
-            [c for c in contas.values() if c["situacao"] == "PENDENTE"],
-            key=lambda c: -c["pendente"]
-        )
-
-        if not pendentes:
-            st.info("Nenhum cliente com saldo pendente.")
-        else:
-            for conta in pendentes[:5]:
-                st.write(
-                    f"**{nome_cliente(conta['feira_id'])}** — "
-                    f"{moeda(conta['pendente'])}"
-                )
-
-            if len(pendentes) > 5:
-                st.caption(
-                    f"+ {len(pendentes) - 5} cliente(s). "
-                    "Veja todos em Financeiro > Contas a receber."
-                )
+        with st.container(border=True):
+            st.markdown("**Saldos pendentes do Mano Down**")
+            pendentes = sorted(
+                [c for c in contas.values() if c["situacao"] == "PENDENTE"],
+                key=lambda c: -c["pendente"]
+            )
+            if not pendentes:
+                st.success("Nenhum cliente com saldo pendente.")
+            else:
+                for conta in pendentes[:5]:
+                    st.write(f"**{nome_cliente(conta['feira_id'])}** — {moeda(conta['pendente'])}")
+                if len(pendentes) > 5:
+                    st.caption(
+                        f"+ {len(pendentes) - 5} cliente(s). Consulte Financeiro > Contas a receber."
+                    )
 
     with col_vendas:
-        st.subheader("Últimas vendas")
+        with st.container(border=True):
+            st.markdown("**Últimas vendas**")
+            def momento_da_venda(venda):
+                try:
+                    return converter_para_brasilia(venda.get("data_venda"))
+                except Exception:
+                    return None
 
-        def momento_da_venda(venda):
-            try:
-                return converter_para_brasilia(venda.get("data_venda"))
-            except Exception:
-                return None
-
-        ativas = [
-            v for v in dados["vendas"]
-            if v.get("status") == "ATIVA" and momento_da_venda(v) is not None
-        ]
-        ativas.sort(key=momento_da_venda, reverse=True)
-
-        if not ativas:
-            st.info("Nenhuma venda registrada.")
-        else:
-            for venda in ativas[:5]:
-                total, _ = calcular_totais_venda(
-                    dados["itens_por_venda"].get(venda["id"], []),
-                    venda.get("canal")
-                )
-                nome = nome_cliente(venda["feira_id"])
-                st.write(f"**{nome}** — {moeda(total)}")
-                st.caption(
-                    f"{formatar_data_hora_brasilia(venda['data_venda'])} • "
-                    f"{nome_canal_venda(venda.get('canal'))}"
-                )
-
+            ativas = [
+                v for v in dados["vendas"]
+                if v.get("status") == "ATIVA" and momento_da_venda(v) is not None
+            ]
+            ativas.sort(key=momento_da_venda, reverse=True)
+            if not ativas:
+                st.info("Nenhuma venda registrada.")
+            else:
+                for venda in ativas[:5]:
+                    total, _ = calcular_totais_venda(
+                        dados["itens_por_venda"].get(venda["id"], []),
+                        venda.get("canal")
+                    )
+                    st.write(f"**{nome_cliente(venda['feira_id'])}** — {moeda(total)}")
+                    st.caption(
+                        f"{formatar_data_hora_brasilia(venda['data_venda'])} · "
+                        f"{nome_canal_venda(venda.get('canal'))}"
+                    )
 
 # =====================================================
 # GERENCIAMENTO DE DADOS
@@ -6591,10 +6627,10 @@ def contar_registros(tabela, coluna=None, valor=None):
 
 
 def carregar_registros_tabela(tabela, ordenacao=None):
-    return buscar_todas_as_linhas(
-        tabela,
-        [(ordenacao, False)] if ordenacao else None
-    )
+    consulta = supabase.table(tabela).select("*")
+    if ordenacao:
+        consulta = consulta.order(ordenacao)
+    return consulta.execute().data or []
 
 
 def exibir_contagens_vinculos(titulo, contagens):
