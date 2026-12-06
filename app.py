@@ -6212,6 +6212,64 @@ ESCOPO_LIMPEZA_DADOS = {
 }
 
 
+ROTULOS_REGISTROS = {
+    "feiras": "Clientes",
+    "clientes": "Clientes",
+    "produtos": "Produtos",
+    "produtos_feira": "Associações de produtos",
+    "associacoes": "Associações de produtos",
+    "vendas": "Vendas",
+    "itens_venda": "Itens de venda",
+    "itens_vendas": "Itens de venda",
+    "movimentacoes": "Movimentações de estoque",
+    "movimentacoes_estoque": "Movimentações de estoque",
+    "movimentacoes_geradas_por_vendas": "Movimentações geradas por vendas",
+    "movimentacoes_de_vendas": "Movimentações geradas por vendas",
+    "movimentacoes_manuais": "Movimentações manuais",
+    "despesas": "Despesas",
+    "acertos": "Acertos do Mano Down",
+    "acertos_md": "Acertos do Mano Down",
+    "alocacoes": "Alocações de acertos",
+    "acertos_md_feiras": "Alocações de acertos",
+    "alocacoes_acerto": "Alocações de acertos",
+    "alocacoes_de_acerto": "Alocações de acertos",
+}
+
+PALAVRAS_ROTULO = {
+    "movimentacoes": "movimentações",
+    "movimentacao": "movimentação",
+    "associacoes": "associações",
+    "associacao": "associação",
+    "alocacoes": "alocações",
+    "alocacao": "alocação",
+    "feiras": "clientes",
+    "feira": "cliente",
+    "md": "Mano Down",
+    "estoque": "estoque",
+    "venda": "de venda",
+}
+
+
+def rotulo_registro(nome):
+    """
+    Converte o nome técnico de um grupo de registros (ex.: itens_venda)
+    em texto legível, com apenas a primeira letra maiúscula.
+    """
+    chave = str(nome or "").strip().lower()
+
+    if chave in ROTULOS_REGISTROS:
+        return ROTULOS_REGISTROS[chave]
+
+    palavras = [
+        PALAVRAS_ROTULO.get(palavra, palavra)
+        for palavra in chave.split("_")
+        if palavra
+    ]
+    texto = " ".join(palavras)
+
+    return texto[:1].upper() + texto[1:] if texto else "Registros"
+
+
 def contar_registros(tabela, coluna=None, valor=None):
     """Conta registros no Supabase sem depender do limite de linhas retornadas."""
     consulta = supabase.table(tabela).select("id", count="exact", head=True)
@@ -6237,7 +6295,7 @@ def exibir_contagens_vinculos(titulo, contagens):
 
 
 def modulo_gerenciamento_dados():
-    st.title("Gerenciamento de dados")
+    st.subheader("Gerenciamento de dados")
     st.caption(
         "Exclusões individuais, limpeza seletiva e reset dos dados operacionais."
     )
@@ -6558,7 +6616,7 @@ def modulo_gerenciamento_dados():
             st.markdown("**Resumo do que será afetado**")
             excluidos = previa.get("registros", {})
             if excluidos:
-                linhas = [f"- **{nome.replace('_', ' ').title()}:** {qtd}" for nome, qtd in excluidos.items()]
+                linhas = [f"- **{rotulo_registro(nome)}:** {qtd}" for nome, qtd in excluidos.items()]
                 st.markdown("\n".join(linhas))
             if previa.get("bloqueado"):
                 st.error(previa.get("motivo") or "Esta limpeza está bloqueada por dependências.")
@@ -6611,7 +6669,7 @@ def modulo_gerenciamento_dados():
                 raise Exception("O Supabase não retornou uma prévia válida.")
             st.markdown("**Registros que serão removidos**")
             for nome, quantidade in previa.get("registros", {}).items():
-                st.write(f"- **{nome.replace('_', ' ').title()}:** {quantidade}")
+                st.write(f"- **{rotulo_registro(nome)}:** {quantidade}")
             st.warning(
                 "Recomendo exportar os dados antes de continuar. O reset não possui "
                 "desfazer e não deve ser usado como rotina de correção."
@@ -6644,6 +6702,24 @@ def modulo_gerenciamento_dados():
             st.caption(str(erro))
 
 
+def modulo_configuracoes():
+    st.title("Configurações")
+    st.caption("Ajustes e ferramentas de manutenção do sistema.")
+
+    secao = st.radio(
+        "Área de trabalho",
+        ["Gerenciamento de dados"],
+        horizontal=True,
+        key="secao_configuracoes",
+        label_visibility="collapsed"
+    )
+
+    st.divider()
+
+    if secao == "Gerenciamento de dados":
+        modulo_gerenciamento_dados()
+
+
 # =====================================================
 # APLICATIVO PRINCIPAL
 # =====================================================
@@ -6665,8 +6741,7 @@ def tela_principal():
             "Estoque",
             "Financeiro",
             "Relatórios",
-            "Configurações",
-            "Gerenciamento de dados"
+            "Configurações"
         ]
     )
 
@@ -6697,6 +6772,10 @@ def tela_principal():
             "Financeiro": (
                 "secao_financeiro",
                 "Visão geral"
+            ),
+            "Configurações": (
+                "secao_configuracoes",
+                "Gerenciamento de dados"
             )
         }
 
@@ -6739,8 +6818,8 @@ def tela_principal():
     elif pagina == "Financeiro":
         modulo_financeiro()
 
-    elif pagina == "Gerenciamento de dados":
-        modulo_gerenciamento_dados()
+    elif pagina == "Configurações":
+        modulo_configuracoes()
 
     else:
         st.title(pagina)
