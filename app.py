@@ -35,23 +35,54 @@ if "usuario_email" not in st.session_state:
 # =====================================================
 
 def buscar_feiras():
-    resposta = (
-        supabase.table("feiras")
-        .select("*")
-        .order("data_inicio", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("feiras", [("data_inicio", True)])
 
 
 def buscar_produtos():
-    resposta = (
-        supabase.table("produtos")
-        .select("*")
-        .order("nome")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("produtos", [("nome", False)])
+
+
+# O Supabase devolve no máximo 1000 linhas por consulta. Para não perder
+# registros quando as tabelas crescerem, as leituras completas são feitas
+# em páginas.
+TAMANHO_PAGINA = 1000
+
+
+def buscar_todas_as_linhas(tabela, ordenacao=None, colunas="*"):
+    """
+    Lê todas as linhas de uma tabela, página a página.
+    ordenacao: lista de (coluna, decrescente). O "id" é acrescentado como
+    desempate para que a paginação seja estável.
+    """
+    linhas = []
+    inicio = 0
+
+    while True:
+        consulta = supabase.table(tabela).select(colunas)
+
+        for coluna, decrescente in (ordenacao or []):
+            consulta = consulta.order(coluna, desc=decrescente)
+
+        pagina = (
+            consulta
+            .order("id")
+            .range(inicio, inicio + TAMANHO_PAGINA - 1)
+            .execute()
+            .data
+        ) or []
+
+        linhas.extend(pagina)
+
+        if len(pagina) < TAMANHO_PAGINA:
+            break
+
+        inicio += TAMANHO_PAGINA
+
+    return linhas
+
+
+def buscar_associacoes(colunas="*"):
+    return buscar_todas_as_linhas("produtos_feira", colunas=colunas)
 
 
 def formatar_data(valor):
@@ -1278,12 +1309,7 @@ def modulo_produtos_feira():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("*")
-            .execute()
-            .data
-        )
+        associacoes = buscar_associacoes()
 
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
@@ -1696,13 +1722,7 @@ def modulo_produtos_feira():
 # =====================================================
 
 def buscar_movimentacoes_estoque():
-    resposta = (
-        supabase.table("movimentacoes_estoque")
-        .select("*")
-        .order("data_movimentacao", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("movimentacoes_estoque", [("data_movimentacao", True)])
 
 
 def calcular_saldo_estoque(
@@ -2400,22 +2420,11 @@ def modulo_estoque():
 # =====================================================
 
 def buscar_vendas():
-    resposta = (
-        supabase.table("vendas")
-        .select("*")
-        .order("data_venda", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("vendas", [("data_venda", True)])
 
 
 def buscar_itens_venda():
-    resposta = (
-        supabase.table("itens_venda")
-        .select("*")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("itens_venda")
 
 
 def nome_tipo_registro(tipo):
@@ -2785,12 +2794,7 @@ def modulo_vendas():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("*")
-            .execute()
-            .data
-        )
+        associacoes = buscar_associacoes()
 
         vendas = buscar_vendas()
         itens_venda = buscar_itens_venda()
@@ -3615,32 +3619,15 @@ def nome_categoria_despesa(categoria):
 
 
 def buscar_acertos_md():
-    resposta = (
-        supabase.table("acertos_md")
-        .select("*")
-        .order("data_recebimento", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("acertos_md", [("data_recebimento", True)])
 
 
 def buscar_alocacoes_md():
-    resposta = (
-        supabase.table("acertos_md_feiras")
-        .select("*")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("acertos_md_feiras")
 
 
 def buscar_despesas():
-    resposta = (
-        supabase.table("despesas")
-        .select("*")
-        .order("data_despesa", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todas_as_linhas("despesas", [("data_despesa", True)])
 
 
 def centavos(valor):
@@ -6201,12 +6188,7 @@ def tela_inicio():
         dados = carregar_dados_financeiros()
         produtos = buscar_produtos()
         movimentacoes = buscar_movimentacoes_estoque()
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("id, produto_id")
-            .execute()
-            .data
-        ) or []
+        associacoes = buscar_associacoes("id, produto_id")
     except Exception:
         st.warning("Não foi possível carregar os indicadores.")
         return
@@ -6609,10 +6591,10 @@ def contar_registros(tabela, coluna=None, valor=None):
 
 
 def carregar_registros_tabela(tabela, ordenacao=None):
-    consulta = supabase.table(tabela).select("*")
-    if ordenacao:
-        consulta = consulta.order(ordenacao)
-    return consulta.execute().data or []
+    return buscar_todas_as_linhas(
+        tabela,
+        [(ordenacao, False)] if ordenacao else None
+    )
 
 
 def exibir_contagens_vinculos(titulo, contagens):
