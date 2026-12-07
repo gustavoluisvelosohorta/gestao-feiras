@@ -7094,35 +7094,54 @@ SECOES_INICIAIS = {
 
 ESTILO_GLOBAL = """
 <style>
-/* Identidade visual compartilhada pelos módulos */
+/* Identidade visual compartilhada por todos os módulos */
 :root {
     --gc-accent: #4776A8;
+    --gc-accent-hover: #365F8B;
     --gc-accent-soft: rgba(71, 118, 168, 0.10);
     --gc-border: rgba(128, 128, 128, 0.22);
+    --gc-surface: rgba(128, 128, 128, 0.045);
+    --gc-radius: 0.8rem;
 }
 
-/* Ritmo e largura de leitura */
+/* Estrutura e hierarquia tipográfica */
 .main .block-container {
     padding-top: 1.7rem;
     padding-bottom: 3rem;
+    max-width: 1500px;
 }
 .main h1 {
     font-size: clamp(1.65rem, 2.4vw, 2.05rem);
     font-weight: 680;
     letter-spacing: -0.035em;
+    line-height: 1.2;
     margin-bottom: 0.25rem;
 }
 .main h2 {
     font-size: 1.28rem;
     font-weight: 640;
     letter-spacing: -0.02em;
+    line-height: 1.3;
 }
 .main h3 {
     font-size: 1.04rem;
     font-weight: 630;
+    letter-spacing: -0.01em;
+}
+.main [data-testid="stCaptionContainer"] {
+    line-height: 1.45;
 }
 
-/* Campos */
+/* Cartões e contêineres usados nas listagens e painéis */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: var(--gc-border);
+    border-radius: var(--gc-radius);
+}
+div[data-testid="stVerticalBlockBorderWrapper"] > div {
+    border-radius: var(--gc-radius);
+}
+
+/* Campos, seletores e formulários */
 div[data-baseweb="input"] > div,
 div[data-baseweb="textarea"] > div,
 div[data-baseweb="select"] > div {
@@ -7130,22 +7149,37 @@ div[data-baseweb="select"] > div {
 }
 div[data-testid="stForm"] {
     border: 1px solid var(--gc-border);
-    border-radius: 0.8rem;
+    border-radius: var(--gc-radius);
     padding: 1.15rem 1.25rem;
+    background: var(--gc-surface);
+}
+div[data-testid="stTextInput"] label,
+div[data-testid="stTextArea"] label,
+div[data-testid="stNumberInput"] label,
+div[data-testid="stDateInput"] label,
+div[data-testid="stSelectbox"] label,
+div[data-testid="stMultiSelect"] label {
+    font-weight: 560;
 }
 
-/* Botões */
+/* Botões e ações */
 .stButton > button,
 .stDownloadButton > button,
 .stFormSubmitButton > button {
+    min-height: 2.45rem;
     border-radius: 0.55rem;
     font-weight: 580;
-    transition: border-color 120ms ease, background 120ms ease;
+    transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 }
 .stButton > button[kind="primary"],
 .stFormSubmitButton > button[kind="primary"] {
     background: var(--gc-accent);
     border-color: var(--gc-accent);
+}
+.stButton > button[kind="primary"]:hover,
+.stFormSubmitButton > button[kind="primary"]:hover {
+    background: var(--gc-accent-hover);
+    border-color: var(--gc-accent-hover);
 }
 .stButton > button:not([kind="primary"]):hover,
 .stDownloadButton > button:hover {
@@ -7153,9 +7187,13 @@ div[data-testid="stForm"] {
     color: var(--gc-accent);
 }
 
-/* Métricas e áreas de dados */
+/* Indicadores e métricas */
 div[data-testid="stMetric"] {
-    padding: 0.15rem 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--gc-border);
+    border-radius: 0.7rem;
+    background: var(--gc-surface);
+    min-height: 6rem;
 }
 div[data-testid="stMetricLabel"] p {
     font-size: 0.82rem;
@@ -7166,6 +7204,8 @@ div[data-testid="stMetricValue"] {
     font-weight: 660;
     letter-spacing: -0.035em;
 }
+
+/* Tabelas e editores */
 div[data-testid="stDataFrame"],
 div[data-testid="stDataEditor"] {
     border: 1px solid var(--gc-border);
@@ -7173,15 +7213,38 @@ div[data-testid="stDataEditor"] {
     overflow: hidden;
 }
 
-/* Abas e divisores */
+/* Abas, seletores segmentados e divisores */
 button[data-baseweb="tab"] {
     font-weight: 570;
 }
 div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
     background-color: var(--gc-accent);
 }
+div[data-testid="stSegmentedControl"] button[aria-pressed="true"] {
+    border-color: var(--gc-accent);
+}
 hr {
     border-color: var(--gc-border);
+    margin-top: 1.25rem;
+    margin-bottom: 1.25rem;
+}
+
+/* Alertas e mensagens de retorno */
+div[data-testid="stAlert"] {
+    border-radius: 0.65rem;
+}
+div[data-testid="stNotification"] {
+    border-radius: 0.65rem;
+}
+
+/* Áreas expansíveis: histórico, detalhes e confirmações */
+details[data-testid="stExpander"] {
+    border: 1px solid var(--gc-border);
+    border-radius: 0.7rem;
+    overflow: hidden;
+}
+details[data-testid="stExpander"] summary {
+    font-weight: 570;
 }
 
 /* Navegação lateral */
@@ -7193,15 +7256,31 @@ section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {
     letter-spacing: -0.025em;
 }
 
-/* Ajustes para telas menores */
+/* Gráficos */
+div[data-testid="stPlotlyChart"],
+div[data-testid="stVegaLiteChart"] {
+    border-radius: 0.7rem;
+}
+
+/* Ajustes responsivos */
 @media (max-width: 768px) {
     .main .block-container {
         padding-top: 1rem;
+        padding-bottom: 2rem;
         padding-left: 1rem;
         padding-right: 1rem;
     }
     div[data-testid="stForm"] {
         padding: 0.85rem;
+    }
+    div[data-testid="stMetric"] {
+        padding: 0.65rem 0.75rem;
+        min-height: auto;
+    }
+    .stButton > button,
+    .stDownloadButton > button,
+    .stFormSubmitButton > button {
+        min-height: 2.65rem;
     }
 }
 </style>
