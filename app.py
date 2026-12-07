@@ -6641,6 +6641,39 @@ def exibir_contagens_vinculos(titulo, contagens):
             st.metric(rotulo, quantidade)
 
 
+def exibir_resumo_operacao_dados(resposta):
+    """Apresenta o retorno das rotinas administrativas em linguagem amigável."""
+    if isinstance(resposta, list) and resposta:
+        resposta = resposta[0]
+
+    if not isinstance(resposta, dict):
+        st.info("A operação foi enviada, mas o sistema não retornou um resumo detalhado.")
+        return
+
+    removidos = resposta.get("removidos", {})
+    if not isinstance(removidos, dict):
+        removidos = {}
+
+    registros = []
+    for nome, quantidade in removidos.items():
+        try:
+            quantidade = int(quantidade or 0)
+        except (TypeError, ValueError):
+            continue
+        if quantidade > 0:
+            registros.append((rotulo_registro(nome), quantidade))
+
+    st.markdown("**Resumo da operação**")
+    if registros:
+        st.markdown("**Registros removidos**")
+        for nome, quantidade in registros:
+            st.write(f"• **{nome}:** {quantidade}")
+        total = sum(quantidade for _, quantidade in registros)
+        st.metric("Total de registros removidos", total)
+    else:
+        st.info("A operação foi concluída. Nenhum registro precisava ser removido.")
+
+
 def modulo_gerenciamento_dados():
     st.subheader("Gerenciamento de dados")
     st.caption(
@@ -6990,7 +7023,7 @@ def modulo_gerenciamento_dados():
                         {"p_escopo": escopo, "p_confirmacao": frase.strip()}
                     ).execute().data
                     st.success("Limpeza concluída. Os registros selecionados foram removidos.")
-                    st.json(resposta)
+                    exibir_resumo_operacao_dados(resposta)
         except Exception as erro:
             st.error(
                 "Não foi possível carregar a prévia ou executar a limpeza seletiva. "
@@ -7039,7 +7072,7 @@ def modulo_gerenciamento_dados():
                     {"p_escopo": "RESET_GERAL", "p_confirmacao": frase.strip()}
                 ).execute().data
                 st.success("Reset geral concluído. A estrutura e sua conta foram preservadas.")
-                st.json(resposta)
+                exibir_resumo_operacao_dados(resposta)
         except Exception as erro:
             st.error(
                 "Não foi possível carregar a prévia ou executar o reset geral. "
