@@ -1,3 +1,4 @@
 
 streamlit
 supabase
+reportlab>=4.0
