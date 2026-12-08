@@ -6082,7 +6082,7 @@ ATALHOS_INICIO = [
         {"secao_estoque": "Nova movimentação"}
     ),
     (
-        "Novo cliente", "Cadastros", "Clientes",
+        "Novo cliente", "Cadastros e produtos", "Clientes",
         {"secao_feiras": "Novo cliente"}
     ),
 ]
@@ -7962,7 +7962,7 @@ def modulo_relatorios():
 
 GRUPOS_NAVEGACAO = {
     "Visão geral": ["Visão geral"],
-    "Cadastros": ["Clientes", "Produtos", "Produtos por cliente"],
+    "Cadastros e produtos": ["Clientes", "Produtos", "Produtos por cliente"],
     "Vendas e estoque": ["Vendas", "Estoque"],
     "Financeiro": ["Financeiro"],
     "Relatórios": ["Relatórios"],
@@ -8249,6 +8249,14 @@ def tela_principal():
     st.sidebar.caption(st.session_state.usuario_email)
     st.sidebar.divider()
     st.sidebar.caption("NAVEGAÇÃO")
+
+    # Migra a seleção de sessões abertas antes da renomeação do grupo.
+    if st.session_state.get("nav_grupo") == "Cadastros":
+        st.session_state["nav_grupo"] = "Cadastros e produtos"
+    chave_antiga_modulo = "nav_modulo_Cadastros"
+    chave_nova_modulo = "nav_modulo_Cadastros e produtos"
+    if chave_antiga_modulo in st.session_state and chave_nova_modulo not in st.session_state:
+        st.session_state[chave_nova_modulo] = st.session_state[chave_antiga_modulo]
 
     grupo = st.sidebar.radio(
         "Grupo de módulos",
