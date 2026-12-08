@@ -7322,30 +7322,59 @@ div[data-testid="stVegaLiteChart"] {
 
 ESTILO_NAVEGACAO = """
 <style>
-/* Barra de abas: compatível com versões novas e antigas do Streamlit. */
-.st-key-nav_grupo [role="radiogroup"] {
-    gap: 0.25rem;
-    border-bottom: 2px solid rgba(128, 128, 128, 0.25);
+/* Navegação principal na lateral: grupos e módulos bem delimitados. */
+section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] [role="radiogroup"],
+section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] [role="radiogroup"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.18rem;
 }
-.st-key-nav_grupo label[data-testid="stRadioOption"],
-.st-key-nav_grupo label[data-baseweb="radio"] {
-    padding: 0.55rem 1.1rem;
+section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label,
+section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label {
+    padding: 0.48rem 0.65rem;
     margin: 0;
-    border-radius: 0.5rem 0.5rem 0 0;
-    border-bottom: 3px solid transparent;
+    border-radius: 0.5rem;
     cursor: pointer;
 }
-.st-key-nav_grupo label[data-testid="stRadioOption"] > div > div:first-child,
-.st-key-nav_grupo label[data-baseweb="radio"] > div:first-child {
+section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label:has(input:checked),
+section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label:has(input:checked) {
+    background: rgba(71, 118, 168, 0.13);
+    border-left: 3px solid #4776A8;
+    font-weight: 650;
+}
+section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label:hover,
+section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label:hover {
+    background: rgba(128, 128, 128, 0.10);
+}
+
+/* Seletores internos dos módulos apresentados como abas horizontais.
+   Mantêm o radio para que apenas a área selecionada seja renderizada. */
+div[class*="st-key-secao_"] [role="radiogroup"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    padding-bottom: 0.35rem;
+}
+div[class*="st-key-secao_"] label [data-baseweb="radio"] > div:first-child,
+div[class*="st-key-secao_"] label [role="radio"] {
     display: none;
 }
-.st-key-nav_grupo label:has(input:checked) {
-    background: rgba(71, 118, 168, 0.10);
-    border-bottom: 3px solid #4776A8;
-    font-weight: 600;
+div[class*="st-key-secao_"] label {
+    padding: 0.48rem 0.85rem;
+    margin: 0;
+    border-radius: 0.5rem 0.5rem 0 0;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
 }
-.st-key-nav_grupo label:hover {
-    background: rgba(128, 128, 128, 0.12);
+div[class*="st-key-secao_"] label:has(input:checked) {
+    background: rgba(71, 118, 168, 0.10);
+    border-bottom-color: #4776A8;
+    font-weight: 620;
+}
+div[class*="st-key-secao_"] label:hover {
+    background: rgba(128, 128, 128, 0.10);
 }
 </style>
 """
@@ -7353,10 +7382,37 @@ ESTILO_NAVEGACAO = """
 
 def tela_principal():
 
+    st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
+    st.markdown(ESTILO_NAVEGACAO, unsafe_allow_html=True)
+
+    # A navegação principal fica na barra lateral, que o próprio
+    # Streamlit permite recolher e expandir conforme o espaço disponível.
     st.sidebar.title("Gestão de Clientes")
     st.sidebar.caption(st.session_state.usuario_email)
     st.sidebar.divider()
+    st.sidebar.caption("NAVEGAÇÃO")
 
+    grupo = st.sidebar.radio(
+        "Grupo de módulos",
+        list(GRUPOS_NAVEGACAO),
+        key="nav_grupo",
+        label_visibility="collapsed"
+    )
+
+    modulos = GRUPOS_NAVEGACAO[grupo]
+
+    if len(modulos) > 1:
+        st.sidebar.caption("MÓDULOS")
+        pagina = st.sidebar.radio(
+            "Módulo",
+            modulos,
+            key=f"nav_modulo_{grupo}",
+            label_visibility="collapsed"
+        )
+    else:
+        pagina = modulos[0]
+
+    st.sidebar.divider()
     if st.sidebar.button(
         "Sair da conta",
         use_container_width=True
@@ -7366,30 +7422,6 @@ def tela_principal():
         finally:
             st.session_state.usuario_email = None
             st.rerun()
-
-    st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
-    st.markdown(ESTILO_NAVEGACAO, unsafe_allow_html=True)
-
-    grupo = st.radio(
-        "Assunto",
-        list(GRUPOS_NAVEGACAO),
-        horizontal=True,
-        key="nav_grupo",
-        label_visibility="collapsed"
-    )
-
-    modulos = GRUPOS_NAVEGACAO[grupo]
-
-    if len(modulos) > 1:
-        pagina = st.radio(
-            "Módulo",
-            modulos,
-            horizontal=True,
-            key=f"nav_modulo_{grupo}",
-            label_visibility="collapsed"
-        )
-    else:
-        pagina = modulos[0]
 
     pagina_anterior = st.session_state.get("pagina_anterior")
 
