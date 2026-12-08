@@ -7101,6 +7101,862 @@ def modulo_configuracoes():
 
 
 # =====================================================
+# MÓDULO DE RELATÓRIOS
+# =====================================================
+
+AREAS_RELATORIOS = [
+    "Visão gerencial",
+    "Vendas",
+    "Clientes",
+    "Produtos",
+    "Estoque",
+    "Financeiro",
+    "Auditoria e controle"
+]
+
+
+def _relatorio_valor(valor):
+    return float(valor or 0)
+
+
+def _relatorio_data(valor, tipo="date"):
+    if not valor:
+        return None
+    try:
+        if tipo == "datetime":
+            return venda_para_data({"data_venda": valor})
+        return data_para_date(valor)
+    except Exception:
+        return None
+
+
+def _relatorio_buscar_todos(tabela, coluna_ordenacao=None, descendente=False):
+    """Consulta todos os registros em páginas para não truncar históricos longos."""
+    pagina = 1000
+    inicio_pagina = 0
+    registros = []
+
+    while True:
+        consulta = supabase.table(tabela).select("*")
+        if coluna_ordenacao:
+            consulta = consulta.order(
+                coluna_ordenacao, desc=descendente
+            )
+        resposta = consulta.range(
+            inicio_pagina, inicio_pagina + pagina - 1
+        ).execute()
+        lote = resposta.data or []
+        registros.extend(lote)
+        if len(lote) < pagina:
+            break
+        inicio_pagina += pagina
+
+    return registros
+
+
+def _relatorio_carregar_dados():
+    """Carrega o histórico completo sem alterar registros ou regras de negócio."""
+    feiras = _relatorio_buscar_todos("feiras", "data_inicio", True)
+    produtos = _relatorio_buscar_todos("produtos", "nome")
+    associacoes = _relatorio_buscar_todos("produtos_feira")
+    vendas = _relatorio_buscar_todos("vendas", "data_venda", True)
+    itens = _relatorio_buscar_todos("itens_venda")
+    acertos = _relatorio_buscar_todos("acertos_md", "data_recebimento", True)
+    alocacoes = _relatorio_buscar_todos("acertos_md_feiras")
+    despesas = _relatorio_buscar_todos("despesas", "data_despesa", True)
+    movimentacoes = _relatorio_buscar_todos(
+        "movimentacoes_estoque", "data_movimentacao", True
+    )
+
+    itens_por_venda = {}
+    for item in itens:
+        itens_por_venda.setdefault(item["venda_id"], []).append(item)
+
+    dados = {
+        "feiras": feiras,
+        "feiras_por_id": {f["id"]: f for f in feiras},
+        "produtos": produtos,
+        "vendas": vendas,
+        "itens_por_venda": itens_por_venda,
+        "acertos": acertos,
+        "acertos_por_id": {a["id"]: a for a in acertos},
+        "alocacoes": alocacoes,
+        "despesas": despesas,
+        "associacoes": associacoes,
+        "movimentacoes": movimentacoes
+    }
+    dados["produtos_por_id"] = {p["id"]: p for p in produtos}
+    dados["associacoes_por_id"] = {a["id"]: a for a in associacoes}
+    dados["produto_por_associacao"] = {
+        a["id"]: a.get("produto_id") for a in associacoes
+    }
+    return dados
+
+
+def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
+    vendas = []
+    itens_por_venda = {}
+    vendas_por_id = {v["id"]: v for v in dados["vendas"]}
+
+    for item in dados["itens_por_venda"].values():
+        for registro in item:
+            itens_por_venda.setdefault(registro["venda_id"], []).append(registro)
+
+    for venda in dados["vendas"]:
+        if venda.get("status") != "ATIVA":
+            continue
+        if cliente_id and venda.get("feira_id") != cliente_id:
+            continue
+        if canal != "Todos os canais" and venda.get("canal") != canal:
+            continue
+        dia = _relatorio_data(venda.get("data_venda"), "datetime")
+        if not dentro_do_periodo(dia, inicio, fim):
+            continue
+
+        itens = itens_por_venda.get(venda["id"], [])
+        if produto_id:
+            itens = [
+                item for item in itens
+                if dados["produto_por_associacao"].get(
+                    item.get("produto_feira_id")
+                ) == produto_id
+            ]
+        if not itens:
+            continue
+        vendas.append({**venda, "_itens_relatorio": itens})
+
+    despesas = [
+        d for d in dados["despesas"]
+        if (not cliente_id or d.get("feira_id") == cliente_id)
+        and dentro_do_periodo(
+            _relatorio_data(d.get("data_despesa")), inicio, fim
+        )
+    ]
+
+    acertos = [
+        a for a in dados["acertos"]
+        if dentro_do_periodo(
+            _relatorio_data(a.get("data_recebimento")), inicio, fim
+        )
+    ]
+    acertos_ids = {a["id"] for a in acertos}
+    alocacoes = [
+        a for a in dados["alocacoes"]
+        if a.get("acerto_id") in acertos_ids
+        and (not cliente_id or a.get("feira_id") == cliente_id)
+    ]
+
+    movimentos = [
+        m for m in dados["movimentacoes"]
+        if (not cliente_id or m.get("feira_id") == cliente_id)
+        and (not produto_id or m.get("produto_id") == produto_id)
+        and dentro_do_periodo(
+            _relatorio_data(m.get("data_movimentacao")), inicio, fim
+        )
+    ]
+
+    return {
+        "vendas": vendas,
+        "itens_por_venda": itens_por_venda,
+        "despesas": despesas,
+        "acertos": acertos,
+        "alocacoes": alocacoes,
+        "movimentacoes": movimentos,
+        "vendas_por_id": vendas_por_id
+    }
+
+
+def _relatorio_resumir(dados, filtrados, cliente_id=None, produto_id=None):
+    faturamento = 0.0
+    faturamento_md = 0.0
+    faturamento_direto = 0.0
+    qtd_vendida = 0
+    vendas_por_cliente = {}
+    vendas_por_produto = {}
+    vendas_por_canal = {"MANO_DOWN": 0.0, "DIRETA": 0.0}
+
+    for venda in filtrados["vendas"]:
+        itens = venda["_itens_relatorio"]
+        total, _ = calcular_totais_venda(itens, venda.get("canal"))
+        faturamento += total
+        vendas_por_canal[venda.get("canal")] = (
+            vendas_por_canal.get(venda.get("canal"), 0.0) + total
+        )
+        if venda.get("canal") == "MANO_DOWN":
+            faturamento_md += total
+        else:
+            faturamento_direto += total
+
+        cliente = vendas_por_cliente.setdefault(
+            venda.get("feira_id"), {"vendas": 0, "faturamento": 0.0, "quantidade": 0}
+        )
+        cliente["vendas"] += 1
+        cliente["faturamento"] += total
+
+        for item in itens:
+            quantidade = int(item.get("quantidade") or 0)
+            qtd_vendida += quantidade
+            produto_id_item = dados["produto_por_associacao"].get(
+                item.get("produto_feira_id")
+            )
+            produto = vendas_por_produto.setdefault(
+                produto_id_item, {"quantidade": 0, "faturamento": 0.0}
+            )
+            produto["quantidade"] += quantidade
+            produto["faturamento"] += (
+                _relatorio_valor(item.get("preco_praticado_unitario"))
+                * quantidade
+            )
+            cliente["quantidade"] += quantidade
+
+    despesas = sum(_relatorio_valor(d.get("valor")) for d in filtrados["despesas"])
+    recebido_direto = faturamento_direto
+    recebido_md = sum(
+        _relatorio_valor(a.get("valor_alocado"))
+        for a in filtrados["alocacoes"]
+    )
+    recebido = recebido_direto + recebido_md
+
+    # Saldo a receber é posição atual acumulada, não apenas o período filtrado.
+    contas = calcular_contas_receber(dados)
+    contas_consideradas = (
+        [contas[cliente_id]] if cliente_id in contas else []
+    ) if cliente_id else list(contas.values())
+    devido_atual = sum(c["devido_c"] for c in contas_consideradas) / 100
+    recebido_atual = sum(c["recebido_c"] for c in contas_consideradas) / 100
+
+    return {
+        "faturamento": faturamento,
+        "faturamento_md": faturamento_md,
+        "faturamento_direto": faturamento_direto,
+        "quantidade": qtd_vendida,
+        "numero_vendas": len(filtrados["vendas"]),
+        "despesas": despesas,
+        "recebido_direto": recebido_direto,
+        "recebido_md_periodo": recebido_md,
+        "recebido_periodo": recebido,
+        "resultado_caixa": recebido - despesas,
+        "devido_atual": devido_atual,
+        "recebido_atual": recebido_atual,
+        "pendente_atual": devido_atual - recebido_atual,
+        "por_cliente": vendas_por_cliente,
+        "por_produto": vendas_por_produto,
+        "por_canal": vendas_por_canal
+    }
+
+
+def _relatorio_tabela_clientes(dados, resumo):
+    linhas = []
+    ordenados = sorted(
+        resumo["por_cliente"].items(),
+        key=lambda item: item[1]["faturamento"],
+        reverse=True
+    )
+    for cliente_id, valores in ordenados:
+        cliente = dados["feiras_por_id"].get(cliente_id, {})
+        linhas.append({
+            "Cliente": cliente.get("nome", "Não identificado"),
+            "Vendas": valores["vendas"],
+            "Unidades": valores["quantidade"],
+            "Faturamento": formatar_moeda(valores["faturamento"])
+        })
+    return linhas
+
+
+def _relatorio_tabela_produtos(dados, resumo):
+    linhas = []
+    for produto_id, valores in resumo["por_produto"].items():
+        produto = dados["produtos_por_id"].get(produto_id, {})
+        linhas.append({
+            "Produto": produto.get("nome", "Produto não identificado"),
+            "Unidades": valores["quantidade"],
+            "Faturamento": formatar_moeda(valores["faturamento"])
+        })
+    return sorted(linhas, key=lambda x: x["Unidades"], reverse=True)
+
+
+def _relatorio_estoque(dados, filtrados, produto_id=None, cliente_id=None):
+    produtos = dados["produtos"]
+    movimentos = dados["movimentacoes"]
+    resultado = []
+    for produto in produtos:
+        if produto_id and produto.get("id") != produto_id:
+            continue
+        central = calcular_saldo_estoque(
+            dados["movimentacoes"], produto["id"], "CENTRAL"
+        )
+        if cliente_id:
+            clientes = [
+                dados["feiras_por_id"].get(cliente_id, {"nome": "Cliente"})
+            ]
+        else:
+            clientes = dados["feiras"]
+        saldo_clientes = sum(
+            calcular_saldo_estoque(
+                dados["movimentacoes"], produto["id"], "FEIRA", c["id"]
+            ) for c in clientes
+        )
+        resultado.append({
+            "Produto": produto.get("nome", "Não identificado"),
+            "Estoque central": central,
+            "Estoque em clientes": saldo_clientes,
+            "Total registrado": central + saldo_clientes
+        })
+    return resultado
+
+
+def _relatorio_auditoria(
+    dados, resumo, estoque, cliente_id=None, produto_id=None
+):
+    alertas = []
+
+    produtos_verificados = [
+        p for p in dados["produtos"]
+        if not produto_id or p.get("id") == produto_id
+    ]
+    clientes_verificados = (
+        [dados["feiras_por_id"][cliente_id]]
+        if cliente_id in dados["feiras_por_id"]
+        else []
+    ) if cliente_id else dados["feiras"]
+
+    for produto in produtos_verificados:
+        saldo_central = calcular_saldo_estoque(
+            dados["movimentacoes"], produto["id"], "CENTRAL"
+        )
+        if saldo_central < 0:
+            alertas.append({
+                "Verificação": "Estoque central negativo",
+                "Registro": produto.get("nome", "Produto não identificado"),
+                "Detalhe": f"{saldo_central} unidade(s)"
+            })
+        for cliente in clientes_verificados:
+            saldo_cliente = calcular_saldo_estoque(
+                dados["movimentacoes"], produto["id"],
+                "FEIRA", cliente["id"]
+            )
+            if saldo_cliente < 0:
+                alertas.append({
+                    "Verificação": "Estoque negativo em cliente",
+                    "Registro": (
+                        f"{produto.get('nome', 'Produto')} · "
+                        f"{cliente.get('nome', 'Cliente')}"
+                    ),
+                    "Detalhe": f"{saldo_cliente} unidade(s)"
+                })
+
+    contas = calcular_contas_receber(dados)
+    contas_verificadas = (
+        [contas[cliente_id]]
+        if cliente_id in contas
+        else []
+    ) if cliente_id else list(contas.values())
+    for conta in contas_verificadas:
+        if conta["situacao"] == "A_MAIOR":
+            nome = dados["feiras_por_id"].get(
+                conta["feira_id"], {}
+            ).get("nome", "Cliente não identificado")
+            alertas.append({
+                "Verificação": "Recebimentos acima do devido",
+                "Registro": nome,
+                "Detalhe": formatar_moeda(abs(conta["pendente"]))
+            })
+
+    # Depósitos não alocados não podem ser atribuídos a um cliente específico.
+    if not cliente_id:
+        alocado_por_acerto = {}
+        for alocacao in dados["alocacoes"]:
+            alocado_por_acerto[alocacao["acerto_id"]] = (
+                alocado_por_acerto.get(alocacao["acerto_id"], 0.0)
+                + _relatorio_valor(alocacao.get("valor_alocado"))
+            )
+        for acerto in dados["acertos"]:
+            total = _relatorio_valor(acerto.get("valor_total_recebido"))
+            restante = total - alocado_por_acerto.get(acerto["id"], 0.0)
+            if restante > 0.009:
+                alertas.append({
+                    "Verificação": "Recebimento ainda não totalmente alocado",
+                    "Registro": acerto.get("referencia") or "Acerto sem referência",
+                    "Detalhe": formatar_moeda(restante)
+                })
+    return alertas
+
+
+def _relatorio_montar_pdf(titulo, periodo, filtros, secoes):
+    """Gera PDF A4 com reportlab; a dependência é carregada somente ao exportar."""
+    from io import BytesIO
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+            KeepTogether
+        )
+    except ImportError as erro:
+        raise RuntimeError(
+            "A biblioteca reportlab não está instalada. Inclua 'reportlab' "
+            "no requirements.txt do projeto e publique novamente."
+        ) from erro
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        rightMargin=17 * mm, leftMargin=17 * mm,
+        topMargin=20 * mm, bottomMargin=18 * mm,
+        title=titulo, author="Gestão de Clientes"
+    )
+    estilos = getSampleStyleSheet()
+    estilos.add(ParagraphStyle(
+        name="GC_Title", parent=estilos["Title"], fontName="Helvetica-Bold",
+        fontSize=20, leading=24, textColor=colors.HexColor("#24415F"),
+        alignment=TA_LEFT, spaceAfter=5 * mm
+    ))
+    estilos.add(ParagraphStyle(
+        name="GC_Section", parent=estilos["Heading2"], fontName="Helvetica-Bold",
+        fontSize=12, leading=15, textColor=colors.HexColor("#315F8A"),
+        spaceBefore=5 * mm, spaceAfter=2.5 * mm
+    ))
+    estilos.add(ParagraphStyle(
+        name="GC_Small", parent=estilos["BodyText"], fontSize=8,
+        leading=10, textColor=colors.HexColor("#536273")
+    ))
+    elementos = [
+        Paragraph("GESTÃO DE CLIENTES", estilos["GC_Small"]),
+        Spacer(1, 2 * mm),
+        Paragraph(titulo, estilos["GC_Title"]),
+        Paragraph(f"Período: {periodo}", estilos["BodyText"]),
+        Paragraph(f"Filtros: {filtros}", estilos["GC_Small"]),
+        Paragraph(
+            f"Gerado em {agora_brasil().strftime('%d/%m/%Y às %H:%M')}",
+            estilos["GC_Small"]
+        ),
+        Spacer(1, 5 * mm)
+    ]
+
+    for secao in secoes:
+        elementos.append(Paragraph(secao["titulo"], estilos["GC_Section"]))
+        if secao.get("texto"):
+            elementos.append(Paragraph(secao["texto"], estilos["BodyText"]))
+            elementos.append(Spacer(1, 2 * mm))
+        linhas = secao.get("linhas") or []
+        if linhas:
+            cabecalhos = list(linhas[0].keys())
+            matriz = [cabecalhos]
+            for linha in linhas:
+                matriz.append([str(linha.get(c, "")) for c in cabecalhos])
+            tabela = Table(matriz, repeatRows=1, hAlign="LEFT")
+            tabela.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EEF4")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#24415F")),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("LEADING", (0, 0), (-1, -1), 9),
+                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#D8DEE5")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FB")]),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4)
+            ]))
+            elementos.append(tabela)
+        else:
+            elementos.append(Paragraph("Nenhum registro para os critérios selecionados.", estilos["GC_Small"]))
+        elementos.append(Spacer(1, 3 * mm))
+
+    def rodape(canvas, documento):
+        canvas.saveState()
+        largura, _ = A4
+        canvas.setStrokeColor(colors.HexColor("#D8DEE5"))
+        canvas.line(17 * mm, 13 * mm, largura - 17 * mm, 13 * mm)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.HexColor("#657487"))
+        canvas.drawString(17 * mm, 8 * mm, "Gestão de Clientes")
+        canvas.drawRightString(largura - 17 * mm, 8 * mm, f"Página {documento.page}")
+        canvas.restoreState()
+
+    doc.build(elementos, onFirstPage=rodape, onLaterPages=rodape)
+    return buffer.getvalue()
+
+
+def modulo_relatorios():
+    st.title("Relatórios")
+    st.caption(
+        "Analise vendas, clientes, produtos, estoque e financeiro. "
+        "Use os filtros para explorar os dados e exporte os resultados em PDF."
+    )
+
+    try:
+        with st.spinner("Carregando dados para análise..."):
+            dados = _relatorio_carregar_dados()
+    except Exception as erro:
+        st.error("Não foi possível carregar os dados dos relatórios.")
+        st.caption(str(erro))
+        return
+
+    hoje = agora_brasil().date()
+    col_periodo, col_cliente, col_produto, col_canal = st.columns([1.15, 1.2, 1.2, 1])
+    with col_periodo:
+        periodo_opcao = st.selectbox(
+            "Período", OPCOES_PERIODO_INICIO + ["Personalizado"],
+            index=0, key="relatorio_periodo"
+        )
+    inicio, fim = calcular_intervalo_periodo(periodo_opcao, hoje)
+    if periodo_opcao == "Personalizado":
+        col_inicio, col_fim = st.columns(2)
+        with col_inicio:
+            inicio = st.date_input(
+                "Data inicial", value=hoje.replace(day=1),
+                format="DD/MM/YYYY", key="relatorio_data_inicio"
+            )
+        with col_fim:
+            fim = st.date_input(
+                "Data final", value=hoje,
+                format="DD/MM/YYYY", key="relatorio_data_fim"
+            )
+        if inicio > fim:
+            st.warning("A data inicial não pode ser posterior à data final.")
+            return
+
+    with col_cliente:
+        clientes_opcoes = {"Todos os clientes": None}
+        clientes_opcoes.update({
+            f.get("nome", "Cliente sem nome"): f["id"]
+            for f in sorted(dados["feiras"], key=lambda x: x.get("nome", "").lower())
+        })
+        cliente_nome = st.selectbox(
+            "Cliente", list(clientes_opcoes), key="relatorio_cliente"
+        )
+        cliente_id = clientes_opcoes[cliente_nome]
+    with col_produto:
+        produtos_opcoes = {"Todos os produtos": None}
+        produtos_opcoes.update({
+            p.get("nome", "Produto sem nome"): p["id"]
+            for p in sorted(dados["produtos"], key=lambda x: x.get("nome", "").lower())
+        })
+        produto_nome = st.selectbox(
+            "Produto", list(produtos_opcoes), key="relatorio_produto"
+        )
+        produto_id = produtos_opcoes[produto_nome]
+    with col_canal:
+        canal_nome = st.selectbox(
+            "Canal", ["Todos os canais", "MANO_DOWN", "DIRETA"],
+            format_func=lambda x: {
+                "Todos os canais": "Todos",
+                "MANO_DOWN": "Mano Down",
+                "DIRETA": "Venda direta"
+            }.get(x, x), key="relatorio_canal"
+        )
+
+    filtrados = _relatorio_filtrar(
+        dados, inicio, fim, cliente_id, produto_id, canal_nome
+    )
+    resumo = _relatorio_resumir(dados, filtrados, cliente_id, produto_id)
+    estoque = _relatorio_estoque(
+        dados, filtrados, produto_id=produto_id, cliente_id=cliente_id
+    )
+    auditoria = _relatorio_auditoria(
+        dados, resumo, estoque, cliente_id=cliente_id, produto_id=produto_id
+    )
+    clientes_linhas = _relatorio_tabela_clientes(dados, resumo)
+    produtos_linhas = _relatorio_tabela_produtos(dados, resumo)
+    periodo_texto = (
+        f"{inicio.strftime('%d/%m/%Y') if inicio else 'Início do histórico'} "
+        f"a {fim.strftime('%d/%m/%Y') if fim else 'hoje'}"
+    )
+
+    st.divider()
+    abas = st.radio(
+        "Área de análise", AREAS_RELATORIOS,
+        horizontal=True, key="secao_relatorios",
+        label_visibility="collapsed"
+    )
+
+    if abas == "Visão gerencial":
+        st.subheader("Resumo do período")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Faturamento", formatar_moeda(resumo["faturamento"]))
+        c2.metric("Vendas ativas", resumo["numero_vendas"])
+        c3.metric("Unidades vendidas", resumo["quantidade"])
+        c4.metric("Resultado de caixa", formatar_moeda(resumo["resultado_caixa"]))
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Recebimentos no período", formatar_moeda(resumo["recebido_periodo"]))
+        c2.metric("Despesas no período", formatar_moeda(resumo["despesas"]))
+        c3.metric("Saldo atual a receber · Mano Down", formatar_moeda(resumo["pendente_atual"]))
+        st.caption(
+            "O faturamento considera vendas ativas pela data da venda. "
+            "Recebimentos e despesas seguem suas respectivas datas. "
+            "O saldo a receber do Mano Down é acumulado até o momento atual."
+        )
+        st.subheader("Composição do faturamento")
+        st.dataframe([
+            {"Canal": "Mano Down", "Faturamento": formatar_moeda(resumo["faturamento_md"])},
+            {"Canal": "Venda direta", "Faturamento": formatar_moeda(resumo["faturamento_direto"])},
+        ], hide_index=True, use_container_width=True)
+        if clientes_linhas:
+            st.subheader("Clientes em destaque")
+            st.dataframe(clientes_linhas[:10], hide_index=True, use_container_width=True)
+
+    elif abas == "Vendas":
+        st.subheader("Desempenho das vendas")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Faturamento", formatar_moeda(resumo["faturamento"]))
+        c2.metric("Quantidade de vendas", resumo["numero_vendas"])
+        c3.metric("Unidades", resumo["quantidade"])
+        linhas = []
+        for venda in filtrados["vendas"]:
+            total, a_receber = calcular_totais_venda(
+                venda["_itens_relatorio"], venda.get("canal")
+            )
+            cliente = dados["feiras_por_id"].get(venda.get("feira_id"), {})
+            linhas.append({
+                "Data": formatar_data_hora_brasilia(venda.get("data_venda")),
+                "Cliente": cliente.get("nome", "Não identificado"),
+                "Canal": nome_canal_venda(venda.get("canal")),
+                "Tipo": nome_tipo_registro(venda.get("tipo_registro")),
+                "Unidades": sum(int(i.get("quantidade") or 0) for i in venda["_itens_relatorio"]),
+                "Faturamento": formatar_moeda(total),
+                "Valor-base / receber": formatar_moeda(a_receber)
+            })
+        st.dataframe(linhas, hide_index=True, use_container_width=True)
+
+    elif abas == "Clientes":
+        st.subheader("Desempenho por cliente")
+        if clientes_linhas:
+            st.dataframe(clientes_linhas, hide_index=True, use_container_width=True)
+            nomes_grafico = []
+            valores_grafico = []
+            nomes_utilizados = set()
+            for cliente_id_item, valores in sorted(
+                resumo["por_cliente"].items(),
+                key=lambda item: item[1]["faturamento"],
+                reverse=True
+            )[:12]:
+                nome = dados["feiras_por_id"].get(
+                    cliente_id_item, {}
+                ).get("nome", "Cliente não identificado")
+                rotulo = nome
+                if rotulo in nomes_utilizados:
+                    rotulo = f"{nome} · {str(cliente_id_item)[:6]}"
+                nomes_utilizados.add(rotulo)
+                nomes_grafico.append(rotulo)
+                valores_grafico.append(valores["faturamento"])
+            st.bar_chart({
+                "Cliente": nomes_grafico,
+                "Faturamento": valores_grafico
+            }, x="Cliente", y="Faturamento")
+        else:
+            st.info("Não há vendas para os filtros selecionados.")
+
+    elif abas == "Produtos":
+        st.subheader("Desempenho por produto")
+        if produtos_linhas:
+            st.dataframe(produtos_linhas, hide_index=True, use_container_width=True)
+            st.bar_chart({
+                "Produto": [linha["Produto"] for linha in produtos_linhas[:12]],
+                "Unidades": [linha["Unidades"] for linha in produtos_linhas[:12]]
+            }, x="Produto", y="Unidades")
+        else:
+            st.info("Não há vendas de produtos para os filtros selecionados.")
+
+    elif abas == "Estoque":
+        st.subheader("Posição atual do estoque")
+        st.caption(
+            "Os saldos são calculados pelo histórico completo de movimentações, "
+            "independentemente do período selecionado. O período filtra apenas "
+            "a tabela de movimentações abaixo."
+        )
+        st.dataframe(estoque, hide_index=True, use_container_width=True)
+        movimentos_linhas = []
+        for m in filtrados["movimentacoes"]:
+            produto = dados["produtos_por_id"].get(m.get("produto_id"), {})
+            cliente = dados["feiras_por_id"].get(m.get("feira_id"), {})
+            movimentos_linhas.append({
+                "Data": formatar_data_movimentacao(m.get("data_movimentacao")),
+                "Produto": produto.get("nome", "Não identificado"),
+                "Movimentação": nome_tipo_movimentacao(m.get("tipo")),
+                "Quantidade": m.get("quantidade", 0),
+                "Cliente": cliente.get("nome", "Estoque central"),
+                "Origem": m.get("origem", ""),
+                "Destino": m.get("destino", "")
+            })
+        st.subheader("Movimentações no período")
+        st.dataframe(movimentos_linhas, hide_index=True, use_container_width=True)
+
+    elif abas == "Financeiro":
+        st.subheader("Movimentação financeira no período")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Faturamento", formatar_moeda(resumo["faturamento"]))
+        c2.metric("Recebimentos", formatar_moeda(resumo["recebido_periodo"]))
+        c3.metric("Despesas", formatar_moeda(resumo["despesas"]))
+        c4.metric("Resultado de caixa", formatar_moeda(resumo["resultado_caixa"]))
+        st.subheader("Despesas por categoria")
+        despesas_categoria = {}
+        for d in filtrados["despesas"]:
+            categoria = nome_categoria_despesa(d.get("categoria"))
+            despesas_categoria[categoria] = despesas_categoria.get(categoria, 0.0) + _relatorio_valor(d.get("valor"))
+        if despesas_categoria:
+            st.dataframe([
+                {"Categoria": k, "Total": formatar_moeda(v)}
+                for k, v in sorted(despesas_categoria.items(), key=lambda x: -x[1])
+            ], hide_index=True, use_container_width=True)
+        else:
+            st.info("Não há despesas no período selecionado.")
+        st.metric("Saldo atual pendente do Mano Down", formatar_moeda(resumo["pendente_atual"]))
+        st.caption(
+            "O filtro de produto ou canal restringe o faturamento das vendas. "
+            "Recebimentos e despesas são apurados por data e cliente, sem "
+            "rateio por produto ou canal."
+        )
+
+    elif abas == "Auditoria e controle":
+        st.subheader("Verificações de consistência")
+        st.caption("As verificações abaixo usam a posição atual e o histórico acumulado.")
+        if auditoria:
+            st.warning(f"{len(auditoria)} situação(ões) merece(m) conferência.")
+            st.dataframe(auditoria, hide_index=True, use_container_width=True)
+        else:
+            st.success("Nenhuma das situações verificadas foi identificada.")
+        canceladas = [v for v in dados["vendas"] if v.get("status") == "CANCELADA"]
+        st.caption(f"Vendas canceladas registradas: {len(canceladas)}")
+        if canceladas:
+            st.dataframe([
+                {
+                    "Data": formatar_data_hora_brasilia(v.get("data_venda")),
+                    "Cliente": dados["feiras_por_id"].get(v.get("feira_id"), {}).get("nome", "Não identificado"),
+                    "Canal": nome_canal_venda(v.get("canal")),
+                    "Observações": v.get("observacoes") or "—"
+                } for v in canceladas
+            ], hide_index=True, use_container_width=True)
+
+    # Exportação do relatório gerencial completo com áreas selecionáveis.
+    st.divider()
+    st.subheader("Exportar relatório em PDF")
+    st.caption(
+        "Escolha as áreas que deseja incluir. Os filtros aplicados acima "
+        "serão considerados na geração do documento."
+    )
+    incluir_todas = st.checkbox(
+        "Incluir todas as áreas", value=True, key="relatorio_pdf_todas"
+    )
+    areas_pdf = st.multiselect(
+        "Áreas do relatório",
+        AREAS_RELATORIOS,
+        default=AREAS_RELATORIOS if incluir_todas else [],
+        disabled=incluir_todas,
+        key="relatorio_pdf_areas"
+    )
+    areas_escolhidas = AREAS_RELATORIOS if incluir_todas else areas_pdf
+
+    if st.button(
+        "Gerar PDF", type="primary", disabled=not areas_escolhidas,
+        use_container_width=False, key="botao_gerar_relatorio_pdf"
+    ):
+        secoes_pdf = []
+        for area in areas_escolhidas:
+            if area == "Visão gerencial":
+                secoes_pdf.append({
+                    "titulo": area,
+                    "linhas": [
+                        {"Indicador": "Faturamento", "Valor": formatar_moeda(resumo["faturamento"])},
+                        {"Indicador": "Vendas ativas", "Valor": resumo["numero_vendas"]},
+                        {"Indicador": "Unidades vendidas", "Valor": resumo["quantidade"]},
+                        {"Indicador": "Recebimentos no período", "Valor": formatar_moeda(resumo["recebido_periodo"])},
+                        {"Indicador": "Despesas no período", "Valor": formatar_moeda(resumo["despesas"])},
+                        {"Indicador": "Resultado de caixa", "Valor": formatar_moeda(resumo["resultado_caixa"])},
+                        {"Indicador": "Saldo atual a receber Mano Down", "Valor": formatar_moeda(resumo["pendente_atual"])}
+                    ]
+                })
+            elif area == "Vendas":
+                secoes_pdf.append({
+                    "titulo": area,
+                    "linhas": [
+                        {
+                            "Data": formatar_data_hora_brasilia(v.get("data_venda")),
+                            "Cliente": dados["feiras_por_id"].get(v.get("feira_id"), {}).get("nome", "Não identificado"),
+                            "Canal": nome_canal_venda(v.get("canal")),
+                            "Unidades": sum(int(i.get("quantidade") or 0) for i in v["_itens_relatorio"]),
+                            "Faturamento": formatar_moeda(calcular_totais_venda(v["_itens_relatorio"], v.get("canal"))[0])
+                        } for v in filtrados["vendas"]
+                    ]
+                })
+            elif area == "Clientes":
+                secoes_pdf.append({"titulo": area, "linhas": clientes_linhas})
+            elif area == "Produtos":
+                secoes_pdf.append({"titulo": area, "linhas": produtos_linhas})
+            elif area == "Estoque":
+                secoes_pdf.append({
+                    "titulo": area,
+                    "texto": "Posição calculada pelo histórico completo de movimentações; o período selecionado restringe apenas o histórico detalhado.",
+                    "linhas": estoque
+                })
+                secoes_pdf.append({
+                    "titulo": "Movimentações de estoque no período",
+                    "linhas": [
+                        {
+                            "Data": formatar_data_movimentacao(m.get("data_movimentacao")),
+                            "Produto": dados["produtos_por_id"].get(m.get("produto_id"), {}).get("nome", "Não identificado"),
+                            "Tipo": nome_tipo_movimentacao(m.get("tipo")),
+                            "Quantidade": m.get("quantidade", 0),
+                            "Cliente": dados["feiras_por_id"].get(m.get("feira_id"), {}).get("nome", "Estoque central"),
+                            "Origem": m.get("origem", ""),
+                            "Destino": m.get("destino", "")
+                        } for m in filtrados["movimentacoes"]
+                    ]
+                })
+            elif area == "Financeiro":
+                despesas_categoria_pdf = {}
+                for despesa in filtrados["despesas"]:
+                    categoria = nome_categoria_despesa(despesa.get("categoria"))
+                    despesas_categoria_pdf[categoria] = (
+                        despesas_categoria_pdf.get(categoria, 0.0)
+                        + _relatorio_valor(despesa.get("valor"))
+                    )
+                secoes_pdf.append({
+                    "titulo": area,
+                    "linhas": [
+                        {"Indicador": "Faturamento", "Valor": formatar_moeda(resumo["faturamento"])},
+                        {"Indicador": "Recebimentos no período", "Valor": formatar_moeda(resumo["recebido_periodo"])},
+                        {"Indicador": "Despesas", "Valor": formatar_moeda(resumo["despesas"])},
+                        {"Indicador": "Resultado de caixa", "Valor": formatar_moeda(resumo["resultado_caixa"])},
+                        {"Indicador": "Saldo pendente atual Mano Down", "Valor": formatar_moeda(resumo["pendente_atual"])}
+                    ]
+                })
+                secoes_pdf.append({
+                    "titulo": "Despesas por categoria",
+                    "linhas": [
+                        {"Categoria": categoria, "Total": formatar_moeda(valor)}
+                        for categoria, valor in sorted(
+                            despesas_categoria_pdf.items(),
+                            key=lambda item: item[1], reverse=True
+                        )
+                    ]
+                })
+            elif area == "Auditoria e controle":
+                secoes_pdf.append({"titulo": area, "linhas": auditoria})
+
+        filtros_texto = f"Cliente: {cliente_nome}; Produto: {produto_nome}; Canal: {canal_nome}"
+        try:
+            pdf = _relatorio_montar_pdf(
+                "Relatório gerencial", periodo_texto, filtros_texto, secoes_pdf
+            )
+            st.download_button(
+                "Baixar relatório PDF", data=pdf,
+                file_name=f"relatorio_gerencial_{hoje.strftime('%Y%m%d')}.pdf",
+                mime="application/pdf", type="primary",
+                key="download_relatorio_pdf"
+            )
+        except Exception as erro:
+            st.error("Não foi possível gerar o PDF.")
+            st.caption(str(erro))
+
+
+
+# =====================================================
 # APLICATIVO PRINCIPAL
 # =====================================================
 
@@ -7109,7 +7965,8 @@ GRUPOS_NAVEGACAO = {
     "Cadastros": ["Clientes", "Produtos", "Produtos por cliente"],
     "Vendas e estoque": ["Vendas", "Estoque"],
     "Financeiro": ["Financeiro"],
-    "Sistema": ["Relatórios", "Configurações"]
+    "Relatórios": ["Relatórios"],
+    "Sistema": ["Configurações"]
 }
 
 SECOES_INICIAIS = {
@@ -7121,6 +7978,7 @@ SECOES_INICIAIS = {
     "Vendas": ("secao_vendas", "Lista de vendas"),
     "Estoque": ("secao_estoque", "Saldos de estoque"),
     "Financeiro": ("secao_financeiro", "Visão geral"),
+    "Relatórios": ("secao_relatorios", "Visão gerencial"),
     "Configurações": ("secao_configuracoes", "Gerenciamento de dados")
 }
 
@@ -7459,6 +8317,9 @@ def tela_principal():
 
     elif pagina == "Financeiro":
         modulo_financeiro()
+
+    elif pagina == "Relatórios":
+        modulo_relatorios()
 
     elif pagina == "Configurações":
         modulo_configuracoes()
