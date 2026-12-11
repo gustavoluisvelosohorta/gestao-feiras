@@ -161,8 +161,15 @@ def tela_login():
         st.subheader("Acesso ao sistema")
 
         with st.form("form_login"):
-            email = st.text_input("E-mail")
-            senha = st.text_input("Senha", type="password")
+            email = st.text_input(
+                "E-mail",
+                placeholder="Ex.: nome@dominio.com"
+            )
+            senha = st.text_input(
+                "Senha",
+                type="password",
+                placeholder="Digite sua senha"
+            )
             entrar = st.form_submit_button(
                 "Entrar",
                 use_container_width=True
@@ -725,6 +732,7 @@ def modulo_feiras():
             local_editado = st.text_input(
                 "Local",
                 value=feira.get("local") or "",
+                placeholder="Ex.: Rua, número, bairro e cidade",
                 key=f"editar_local_{chave}"
             )
 
@@ -765,6 +773,7 @@ def modulo_feiras():
             observacoes_editadas = st.text_area(
                 "Observações",
                 value=feira.get("observacoes") or "",
+                placeholder="Endereço completo, referências ou outras informações...",
                 key=f"editar_observacoes_{chave}"
             )
 
@@ -1119,6 +1128,7 @@ def modulo_produtos():
             codigo_editado = st.text_input(
                 "Código",
                 value=produto.get("codigo") or "",
+                placeholder="Ex.: ST001",
                 key=f"editar_produto_codigo_{chave}"
             )
 
@@ -1131,6 +1141,7 @@ def modulo_produtos():
             descricao_editada = st.text_area(
                 "Descrição",
                 value=produto.get("descricao") or "",
+                placeholder="Descreva brevemente o produto...",
                 key=f"editar_produto_descricao_{chave}"
             )
 
@@ -1608,6 +1619,7 @@ def modulo_produtos_feira():
             "Valor-base unitário (R$) *",
             min_value=0.0,
             value=float(associacao["valor_base_unitario"]),
+            placeholder="Ex.: 20,00",
             step=0.50,
             format="%.2f",
             key=f"pf_editar_base_{chave}"
@@ -1617,6 +1629,7 @@ def modulo_produtos_feira():
             "Percentual de acréscimo (%)",
             min_value=0.0,
             value=float(associacao.get("percentual_acrescimo") or 0),
+            placeholder="Ex.: 15,00",
             step=1.0,
             format="%.2f",
             key=f"pf_editar_percentual_{chave}"
@@ -1626,6 +1639,7 @@ def modulo_produtos_feira():
             "Preço de venda ao público (R$) *",
             min_value=0.0,
             value=float(associacao["preco_venda_publico"]),
+            placeholder="Ex.: 23,00",
             step=0.50,
             format="%.2f",
             key=f"pf_editar_preco_{chave}"
@@ -1635,6 +1649,7 @@ def modulo_produtos_feira():
             "Quantidade levada",
             min_value=0,
             value=int(associacao["quantidade_levada"]),
+            placeholder="Ex.: 10",
             step=1,
             key=f"pf_editar_quantidade_{chave}"
         )
@@ -1642,6 +1657,7 @@ def modulo_produtos_feira():
         observacoes_editadas = st.text_area(
             "Observações",
             value=associacao.get("observacoes") or "",
+            placeholder="Informações específicas deste produto para este cliente...",
             key=f"pf_editar_observacoes_{chave}"
         )
 
@@ -2199,7 +2215,8 @@ def modulo_estoque():
             quantidade = st.number_input(
                 "Quantidade *",
                 min_value=1,
-                value=1,
+                value=None,
+                placeholder="Ex.: 10",
                 step=1,
                 key="estoque_quantidade"
             )
@@ -2231,7 +2248,7 @@ def modulo_estoque():
             type="primary",
             use_container_width=True
         ):
-            if quantidade <= 0:
+            if quantidade is None or quantidade <= 0:
                 st.warning("Informe uma quantidade maior que zero.")
             else:
                 dados = {
@@ -2743,7 +2760,7 @@ def modulo_vendas():
     # Isso evita erro do Streamlit ao alterar o estado
     # de um campo depois que ele já foi exibido.
     if st.session_state.pop("resetar_quantidade_venda", False):
-        st.session_state["venda_quantidade"] = 1
+        st.session_state["venda_quantidade"] = None
 
     # Mensagem de confirmação da inclusão de um produto.
     mensagem_item = st.session_state.pop(
@@ -3049,7 +3066,7 @@ def modulo_vendas():
             )
 
         if "venda_quantidade" not in st.session_state:
-            st.session_state["venda_quantidade"] = 1
+            st.session_state["venda_quantidade"] = None
 
         col_produto, col_quantidade = st.columns([2, 1])
 
@@ -3078,6 +3095,8 @@ def modulo_vendas():
             quantidade = st.number_input(
                 "Quantidade *",
                 min_value=1,
+                value=None,
+                placeholder="Ex.: 2",
                 step=1,
                 key="venda_quantidade"
             )
@@ -3097,6 +3116,7 @@ def modulo_vendas():
         preco_praticado = st.number_input(
             "Preço praticado por unidade (R$) *",
             min_value=0.0,
+            placeholder="Ex.: 23,00",
             step=0.50,
             format="%.2f",
             key="venda_preco_praticado"
@@ -3112,7 +3132,7 @@ def modulo_vendas():
             "Adicionar produto",
             use_container_width=True
         ):
-            if quantidade <= 0:
+            if quantidade is None or quantidade <= 0:
                 st.warning("Informe uma quantidade maior que zero.")
 
             elif quantidade > saldo_disponivel:
@@ -3121,6 +3141,8 @@ def modulo_vendas():
                     f"é de {saldo_disponivel} unidade(s)."
                 )
 
+            elif preco_praticado is None:
+                st.warning("Informe o preço praticado por unidade.")
             elif preco_praticado < 0:
                 st.warning("O preço praticado não pode ser negativo.")
 
@@ -5423,6 +5445,7 @@ def area_acertos(dados):
             "Valor total recebido (R$) *",
             min_value=0.0,
             value=float(acerto.get("valor_total_recebido") or 0),
+            placeholder="Ex.: 150,00",
             step=0.50,
             format="%.2f",
             key=f"editar_acerto_valor_{chave}"
@@ -5483,12 +5506,14 @@ def area_acertos(dados):
         referencia_editada = st.text_input(
             "Referência",
             value=acerto.get("referencia") or "",
+            placeholder="Ex.: Pix de 01/12, comprovante nº...",
             key=f"editar_acerto_referencia_{chave}"
         )
 
         observacoes_editadas = st.text_area(
             "Observações",
             value=acerto.get("observacoes") or "",
+            placeholder="Informações complementares sobre este acerto...",
             key=f"editar_acerto_observacoes_{chave}"
         )
 
@@ -5886,6 +5911,7 @@ def area_despesas(dados):
         descricao_editada = st.text_input(
             "Descrição *",
             value=despesa.get("descricao") or "",
+            placeholder="Ex.: Combustível para a feira",
             key=f"editar_despesa_descricao_{chave}"
         )
 
@@ -5928,6 +5954,7 @@ def area_despesas(dados):
         observacoes_editadas = st.text_area(
             "Observações",
             value=despesa.get("observacoes") or "",
+            placeholder="Informações complementares sobre esta despesa...",
             key=f"editar_despesa_observacoes_{chave}"
         )
 
@@ -6922,7 +6949,11 @@ def modulo_gerenciamento_dados():
                         "A limpeza em lote de vendas está disponível na aba Limpeza seletiva."
                     )
                     if registro.get("status") == "ATIVA":
-                        motivo = st.text_input("Motivo do cancelamento", key="ger_dados_motivo_venda")
+                        motivo = st.text_input(
+                            "Motivo do cancelamento",
+                            placeholder="Ex.: Lançamento realizado por engano",
+                            key="ger_dados_motivo_venda"
+                        )
                         confirmar = st.checkbox(
                             "Confirmo o cancelamento desta venda e o estorno do estoque.",
                             key="ger_conf_cancelar_venda"
@@ -7011,6 +7042,7 @@ def modulo_gerenciamento_dados():
                 )
                 frase = st.text_input(
                     "Digite EXCLUIR para confirmar",
+                    placeholder="EXCLUIR",
                     key="ger_frase_limpeza_seletiva"
                 )
                 if st.button(
@@ -7060,6 +7092,7 @@ def modulo_gerenciamento_dados():
             )
             frase = st.text_input(
                 "Digite RESETAR TUDO para confirmar",
+                placeholder="RESETAR TUDO",
                 key="ger_frase_reset_geral"
             )
             if st.button(
