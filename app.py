@@ -2411,6 +2411,155 @@ def modulo_estoque():
                 if movimento.get("observacoes"):
                     st.write(movimento["observacoes"])
 
+                # Vendas e estornos são registros automáticos e não podem
+                # ser alterados diretamente pelo histórico de estoque.
+                # Para saídas manuais, permite corrigir a classificação,
+                # quantidade, data e observações sem recriar o lançamento.
+                if movimento.get("tipo") in ("PERDA", "OUTRA_SAIDA"):
+                    id_movimento = movimento.get("id")
+                    chave_edicao = "movimento_estoque_editando"
+
+                    if st.button(
+                        "Editar movimentação",
+                        key=f"editar_movimento_estoque_{id_movimento}",
+                        use_container_width=False
+                    ):
+                        st.session_state[chave_edicao] = id_movimento
+                        st.rerun()
+
+                    if st.session_state.get(chave_edicao) == id_movimento:
+                        st.divider()
+                        st.markdown("**Editar movimentação**")
+
+                        try:
+                            data_original = date.fromisoformat(
+                                str(movimento.get("data_movimentacao"))[:10]
+                            )
+                        except Exception:
+                            data_original = agora_brasil().date()
+
+                        with st.form(f"form_editar_movimento_estoque_{id_movimento}"):
+                            tipo_atual = movimento.get("tipo")
+                            tipo_editado = st.selectbox(
+                                "Classificação da saída",
+                                options=["PERDA", "OUTRA_SAIDA"],
+                                index=0 if tipo_atual == "PERDA" else 1,
+                                format_func=nome_tipo_movimentacao,
+                                key=f"tipo_edicao_mov_{id_movimento}"
+                            )
+
+                            col_ed_qtd, col_ed_data = st.columns(2)
+                            with col_ed_qtd:
+                                quantidade_editada = st.number_input(
+                                    "Quantidade *",
+                                    min_value=1,
+                                    value=int(movimento.get("quantidade") or 1),
+                                    step=1,
+                                    key=f"qtd_edicao_mov_{id_movimento}"
+                                )
+                            with col_ed_data:
+                                data_editada = st.date_input(
+                                    "Data da movimentação",
+                                    value=data_original,
+                                    format="DD/MM/YYYY",
+                                    key=f"data_edicao_mov_{id_movimento}"
+                                )
+
+                            observacoes_editadas = st.text_area(
+                                "Observações",
+                                value=movimento.get("observacoes") or "",
+                                placeholder="Descreva o motivo ou detalhe da movimentação...",
+                                key=f"obs_edicao_mov_{id_movimento}"
+                            )
+
+                            col_salvar, col_cancelar = st.columns(2)
+                            salvar_edicao = col_salvar.form_submit_button(
+                                "Salvar alterações",
+                                type="primary",
+                                use_container_width=True
+                            )
+                            cancelar_edicao = col_cancelar.form_submit_button(
+                                "Cancelar",
+                                use_container_width=True
+                            )
+
+                        if cancelar_edicao:
+                            st.session_state.pop(chave_edicao, None)
+                            st.rerun()
+
+                        if salvar_edicao:
+                            try:
+                                quantidade_antiga = int(
+                                    movimento.get("quantidade") or 0
+                                )
+                                quantidade_nova = int(quantidade_editada)
+                                origem_movimento = movimento.get("origem")
+                                feira_movimento = movimento.get("feira_id")
+                                produto_movimento = movimento.get("produto_id")
+
+                                # A edição de quantidade não pode deixar
+                                # negativo o saldo atual do local de origem.
+                                local_saldo = (
+                                    "CENTRAL" if origem_movimento == "CENTRAL"
+                                    else "FEIRA"
+                                )
+                                saldo_atual = calcular_saldo_estoque(
+                                    movimentacoes,
+                                    produto_movimento,
+                                    local_saldo,
+                                    feira_movimento
+                                )
+                                saldo_apos_edicao = (
+                                    saldo_atual + quantidade_antiga - quantidade_nova
+                                )
+
+                                if quantidade_nova <= 0:
+                                    st.warning("Informe uma quantidade maior que zero.")
+                                elif saldo_apos_edicao < 0:
+                                    st.error(
+                                        "A quantidade não pode ser aumentada para esse valor, "
+                                        "pois deixaria o saldo atual do local de origem negativo. "
+                                        f"Saldo disponível para esta saída: "
+                                        f"{saldo_atual + quantidade_antiga} unidade(s)."
+                                    )
+                                else:
+                                    dados_atualizados = {
+                                        "tipo": tipo_editado,
+                                        "quantidade": quantidade_nova,
+                                        "data_movimentacao": datetime.combine(
+                                            data_editada,
+                                            time(12, 0),
+                                            tzinfo=FUSO_BRASIL
+                                        ).isoformat(),
+                                        "observacoes": observacoes_editadas.strip() or None
+                                    }
+
+                                    (
+                                        supabase.table("movimentacoes_estoque")
+                                        .update(dados_atualizados)
+                                        .eq("id", id_movimento)
+                                        .execute()
+                                    )
+
+                                    st.session_state.pop(chave_edicao, None)
+                                    st.session_state.mensagem_estoque = (
+                                        "Movimentação atualizada com sucesso!"
+                                    )
+                                    st.rerun()
+
+                            except Exception as erro:
+                                st.error(
+                                    "Não foi possível atualizar a movimentação. "
+                                    "Confira os dados e tente novamente."
+                                )
+                                st.caption(str(erro))
+
+                elif movimento.get("tipo") in ("VENDA", "ESTORNO_VENDA"):
+                    st.caption(
+                        "Registro automático: alterações devem ser feitas "
+                        "na venda correspondente."
+                    )
+
 
 # =====================================================
 # FUNÇÕES DE VENDAS
