@@ -1579,6 +1579,83 @@ def modulo_produtos_feira():
                 if associacao.get("observacoes"):
                     st.caption(associacao["observacoes"])
 
+                associacao_id_lista = associacao["id"]
+                chave_exclusao = str(associacao_id_lista)
+                pedido_exclusao = st.session_state.get(
+                    "confirmar_exclusao_associacao_id"
+                )
+
+                if pedido_exclusao == associacao_id_lista:
+                    st.warning(
+                        f"Confirma a exclusão de **{produto.get('nome', 'este produto')}** "
+                        f"da associação com **{feira.get('nome', 'este cliente')}**? "
+                        "O produto continuará cadastrado no sistema."
+                    )
+                    col_confirmar, col_cancelar = st.columns(2)
+
+                    with col_confirmar:
+                        if st.button(
+                            "Sim, excluir associação",
+                            type="primary",
+                            key=f"confirmar_excluir_associacao_{chave_exclusao}",
+                            use_container_width=True
+                        ):
+                            try:
+                                itens_vinculados = contar_registros(
+                                    "itens_venda",
+                                    "produto_feira_id",
+                                    associacao_id_lista
+                                )
+
+                                if itens_vinculados:
+                                    st.error(
+                                        "Esta associação já aparece em "
+                                        f"{itens_vinculados} item(ns) de venda. "
+                                        "A exclusão foi bloqueada para preservar "
+                                        "o histórico."
+                                    )
+                                else:
+                                    excluir_registro(
+                                        "produtos_feira",
+                                        "id",
+                                        associacao_id_lista
+                                    )
+                                    st.session_state.pop(
+                                        "confirmar_exclusao_associacao_id", None
+                                    )
+                                    st.session_state.mensagem_produtos_feira = (
+                                        "Associação excluída com sucesso. "
+                                        "O produto permanece no cadastro geral."
+                                    )
+                                    st.rerun()
+
+                            except Exception as erro:
+                                st.error(
+                                    "Não foi possível excluir a associação."
+                                )
+                                st.caption(str(erro))
+
+                    with col_cancelar:
+                        if st.button(
+                            "Cancelar",
+                            key=f"cancelar_excluir_associacao_{chave_exclusao}",
+                            use_container_width=True
+                        ):
+                            st.session_state.pop(
+                                "confirmar_exclusao_associacao_id", None
+                            )
+                            st.rerun()
+                else:
+                    if st.button(
+                        "Excluir associação",
+                        key=f"solicitar_excluir_associacao_{chave_exclusao}",
+                        use_container_width=True
+                    ):
+                        st.session_state[
+                            "confirmar_exclusao_associacao_id"
+                        ] = associacao_id_lista
+                        st.rerun()
+
     elif secao == "Editar associação":
         st.subheader("Editar produto associado ao cliente")
 
