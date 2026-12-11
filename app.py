@@ -1897,27 +1897,6 @@ def modulo_estoque():
         p for p in produtos if p.get("ativo", True)
     ]
 
-    produtos_com_saldo = 0
-    unidades_central = 0
-
-    for produto in produtos:
-        saldo = calcular_saldo_estoque(
-            movimentacoes,
-            produto["id"],
-            "CENTRAL"
-        )
-
-        if saldo > 0:
-            produtos_com_saldo += 1
-
-        unidades_central += saldo
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Produtos cadastrados", len(produtos))
-    col2.metric("Produtos com saldo central", produtos_com_saldo)
-    col3.metric("Unidades no estoque central", unidades_central)
-
     st.divider()
 
     secao = st.radio(
@@ -1947,6 +1926,27 @@ def modulo_estoque():
         st.divider()
 
         if visualizacao_saldos == "Estoque central":
+            produtos_com_saldo = 0
+            unidades_central = 0
+
+            for produto in produtos:
+                saldo = calcular_saldo_estoque(
+                    movimentacoes,
+                    produto["id"],
+                    "CENTRAL"
+                )
+
+                if saldo > 0:
+                    produtos_com_saldo += 1
+
+                unidades_central += saldo
+
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Produtos cadastrados", len(produtos))
+            col2.metric("Produtos com saldo central", produtos_com_saldo)
+            col3.metric("Unidades no estoque central", unidades_central)
+
+            st.divider()
             st.subheader("Estoque central")
 
             busca = st.text_input(
@@ -2001,6 +2001,40 @@ def modulo_estoque():
                     key="estoque_feira_consulta"
                 )
 
+                nome_cliente_estoque = feiras_por_id[
+                    feira_consulta_id
+                ]["nome"]
+
+                produtos_com_saldo_cliente = 0
+                unidades_cliente = 0
+
+                for produto in produtos:
+                    saldo = calcular_saldo_estoque(
+                        movimentacoes,
+                        produto["id"],
+                        "FEIRA",
+                        feira_consulta_id
+                    )
+
+                    if saldo > 0:
+                        produtos_com_saldo_cliente += 1
+
+                    unidades_cliente += saldo
+
+                st.subheader(f"Estoque de {nome_cliente_estoque}")
+
+                col1, col2 = st.columns(2)
+                col1.metric(
+                    "Produtos com saldo",
+                    produtos_com_saldo_cliente
+                )
+                col2.metric(
+                    "Unidades no estoque deste cliente",
+                    unidades_cliente
+                )
+
+                st.divider()
+
                 produtos_com_movimento = [
                     p for p in produtos
                     if any(
@@ -2026,11 +2060,6 @@ def modulo_estoque():
 
                         with st.container(border=True):
                             st.markdown(f"**{produto['nome']}**")
-                            st.caption(
-                                "Cliente: "
-                                + feiras_por_id[feira_consulta_id]["nome"]
-                            )
-
                             col_saldo, col_status = st.columns(2)
 
                             col_saldo.caption(
