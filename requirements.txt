@@ -1,4 +1,3 @@
-
-streamlit
+streamlit==1.68.0
 supabase
 reportlab>=4.0
