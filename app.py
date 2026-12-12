@@ -34,24 +34,36 @@ if "usuario_email" not in st.session_state:
 # FUNÇÕES AUXILIARES
 # =====================================================
 
+def buscar_todos_paginado(criar_consulta, tamanho_pagina=1000):
+    """Executa uma consulta Supabase em páginas até recuperar todos os registros.
+
+    criar_consulta deve retornar uma nova consulta já configurada (filtros,
+    ordenação e seleção). A consulta é recriada em cada página para evitar
+    reutilizar um builder já executado.
+    """
+    registros = []
+    inicio = 0
+    while True:
+        resposta = criar_consulta().range(
+            inicio, inicio + tamanho_pagina - 1
+        ).execute()
+        lote = resposta.data or []
+        registros.extend(lote)
+        if len(lote) < tamanho_pagina:
+            break
+        inicio += tamanho_pagina
+    return registros
+
 def buscar_feiras():
-    resposta = (
-        supabase.table("feiras")
-        .select("*")
-        .order("data_inicio", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("feiras").select("*").order("data_inicio", desc=True)
+    ))
 
 
 def buscar_produtos():
-    resposta = (
-        supabase.table("produtos")
-        .select("*")
-        .order("nome")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("produtos").select("*").order("nome")
+    ))
 
 
 def formatar_data(valor):
@@ -383,13 +395,9 @@ def duplicar_cliente(origem_id, copiar_associacoes):
         associacoes = []
 
         if copiar_associacoes:
-            associacoes = (
-                supabase.table("produtos_feira")
-                .select("*")
-                .eq("feira_id", origem_id)
-                .execute()
-                .data
-            ) or []
+            associacoes = buscar_todos_paginado(lambda: (
+                supabase.table("produtos_feira").select("*").eq("feira_id", origem_id)
+            ))
 
     except Exception as erro:
         return (
@@ -839,12 +847,8 @@ def modulo_feiras():
             )
 
             try:
-                total_associacoes = len(
-                    supabase.table("produtos_feira")
-                    .select("id")
-                    .eq("feira_id", origem_id)
-                    .execute()
-                    .data or []
+                total_associacoes = contar_registros(
+                    "produtos_feira", "feira_id", origem_id
                 )
             except Exception:
                 total_associacoes = None
@@ -1289,12 +1293,9 @@ def modulo_produtos_feira():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("*")
-            .execute()
-            .data
-        )
+        associacoes = buscar_todos_paginado(lambda: (
+            supabase.table("produtos_feira").select("*")
+        ))
 
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
@@ -1789,13 +1790,11 @@ def modulo_produtos_feira():
 # =====================================================
 
 def buscar_movimentacoes_estoque():
-    resposta = (
-        supabase.table("movimentacoes_estoque")
-        .select("*")
-        .order("data_movimentacao", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("movimentacoes_estoque").select("*").order(
+            "data_movimentacao", desc=True
+        )
+    ))
 
 
 def calcular_saldo_estoque(
@@ -2677,22 +2676,13 @@ def modulo_estoque():
 # =====================================================
 
 def buscar_vendas():
-    resposta = (
-        supabase.table("vendas")
-        .select("*")
-        .order("data_venda", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("vendas").select("*").order("data_venda", desc=True)
+    ))
 
 
 def buscar_itens_venda():
-    resposta = (
-        supabase.table("itens_venda")
-        .select("*")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: supabase.table("itens_venda").select("*"))
 
 
 def nome_tipo_registro(tipo):
@@ -3062,12 +3052,9 @@ def modulo_vendas():
         feiras = buscar_feiras()
         produtos = buscar_produtos()
 
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("*")
-            .execute()
-            .data
-        )
+        associacoes = buscar_todos_paginado(lambda: (
+            supabase.table("produtos_feira").select("*")
+        ))
 
         vendas = buscar_vendas()
         itens_venda = buscar_itens_venda()
@@ -3244,15 +3231,11 @@ def modulo_vendas():
         # impede que uma falha na consulta seja apresentada como ausência
         # de associações.
         try:
-            resposta_associacoes_cliente = (
+            todas_associacoes_cliente = buscar_todos_paginado(lambda: (
                 supabase.table("produtos_feira")
                 .select("*")
                 .eq("feira_id", str(cliente_id))
-                .execute()
-            )
-            todas_associacoes_cliente = (
-                resposta_associacoes_cliente.data or []
-            )
+            ))
         except Exception as erro:
             st.error(
                 "Não foi possível verificar os produtos associados "
@@ -3886,11 +3869,13 @@ CATEGORIAS_DESPESA = [
     "OUTRA"
 ]
 
+# Padrão oficial de períodos de todo o sistema (mesma ordem em todas as telas).
 OPCOES_PERIODO = [
-    "Todo o período",
     "Este mês",
     "Mês anterior",
     "Últimos 30 dias",
+    "Últimos 3 meses",
+    "Todo o período",
     "Personalizado"
 ]
 
@@ -3910,32 +3895,23 @@ def nome_categoria_despesa(categoria):
 
 
 def buscar_acertos_md():
-    resposta = (
-        supabase.table("acertos_md")
-        .select("*")
-        .order("data_recebimento", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("acertos_md").select("*").order(
+            "data_recebimento", desc=True
+        )
+    ))
 
 
 def buscar_alocacoes_md():
-    resposta = (
-        supabase.table("acertos_md_feiras")
-        .select("*")
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("acertos_md_feiras").select("*")
+    ))
 
 
 def buscar_despesas():
-    resposta = (
-        supabase.table("despesas")
-        .select("*")
-        .order("data_despesa", desc=True)
-        .execute()
-    )
-    return resposta.data
+    return buscar_todos_paginado(lambda: (
+        supabase.table("despesas").select("*").order("data_despesa", desc=True)
+    ))
 
 
 def centavos(valor):
@@ -3994,11 +3970,23 @@ def dentro_do_periodo(dia, inicio, fim):
     return True
 
 
+def subtrair_meses(dia, meses):
+    """Volta N meses, ajustando para o último dia quando o mês é mais curto."""
+    indice = dia.year * 12 + (dia.month - 1) - meses
+    ano, mes = divmod(indice, 12)
+    mes += 1
+    proximo = (date(ano, mes, 1) + timedelta(days=32)).replace(day=1)
+    ultimo_dia = (proximo - timedelta(days=1)).day
+    return date(ano, mes, min(dia.day, ultimo_dia))
+
+
 def calcular_intervalo_periodo(opcao, hoje):
+    """
+    Datas inicial e final (ambas incluídas) de cada opção predefinida.
+    "Todo o período" não tem limites: (None, None).
+    """
     if opcao == "Este mês":
-        primeiro = hoje.replace(day=1)
-        proximo = (primeiro + timedelta(days=32)).replace(day=1)
-        return primeiro, proximo - timedelta(days=1)
+        return hoje.replace(day=1), hoje
 
     if opcao == "Mês anterior":
         ultimo = hoje.replace(day=1) - timedelta(days=1)
@@ -4008,17 +3996,75 @@ def calcular_intervalo_periodo(opcao, hoje):
         return hoje - timedelta(days=29), hoje
 
     if opcao == "Últimos 3 meses":
-        # Mês atual e os dois meses anteriores, do dia 1º até hoje.
-        mes = hoje.month - 2
-        ano = hoje.year
-
-        if mes <= 0:
-            mes += 12
-            ano -= 1
-
-        return date(ano, mes, 1), hoje
+        # Janela móvel: ex.: em 12/12, vai de 13/09 a 12/12.
+        return subtrair_meses(hoje + timedelta(days=1), 3), hoje
 
     return None, None
+
+
+def filtro_periodo(prefixo, coluna, padrao="Este mês"):
+    """
+    Seletor de período padrão do sistema.
+
+    O seletor é desenhado em `coluna`; os campos do período personalizado e
+    o resumo do intervalo aparecem logo abaixo da linha de filtros. Cada
+    tela usa um `prefixo` próprio, então as seleções são independentes.
+    Chame depois de preencher os demais filtros da mesma linha.
+
+    Retorna (inicio, fim), ou None se o intervalo informado for inválido.
+    """
+    hoje = agora_brasil().date()
+
+    with coluna:
+        opcao = st.selectbox(
+            "Período",
+            OPCOES_PERIODO,
+            index=OPCOES_PERIODO.index(padrao),
+            key=f"{prefixo}_periodo"
+        )
+
+    if opcao == "Personalizado":
+        chave_de = f"{prefixo}_de"
+        chave_ate = f"{prefixo}_ate"
+
+        if chave_de not in st.session_state:
+            st.session_state[chave_de] = hoje.replace(day=1)
+
+        if chave_ate not in st.session_state:
+            st.session_state[chave_ate] = hoje
+
+        col_de, col_ate = st.columns(2)
+
+        with col_de:
+            inicio = st.date_input(
+                "Data inicial",
+                format="DD/MM/YYYY",
+                key=chave_de
+            )
+
+        with col_ate:
+            fim = st.date_input(
+                "Data final",
+                format="DD/MM/YYYY",
+                key=chave_ate
+            )
+
+        if inicio > fim:
+            st.warning("A data inicial não pode ser posterior à data final.")
+            return None
+
+    else:
+        inicio, fim = calcular_intervalo_periodo(opcao, hoje)
+
+    if inicio is None:
+        st.caption("Período: todo o histórico disponível")
+    else:
+        st.caption(
+            f"Período: {inicio.strftime('%d/%m/%Y')} "
+            f"a {fim.strftime('%d/%m/%Y')}"
+        )
+
+    return inicio, fim
 
 
 def carregar_dados_financeiros():
@@ -4508,11 +4554,7 @@ def excluir_registro(tabela, coluna, valor):
     supabase.table(tabela).delete().eq(coluna, valor).execute()
 
     restantes = (
-        supabase.table(tabela)
-        .select("id")
-        .eq(coluna, valor)
-        .execute()
-        .data
+        supabase.table(tabela).select("id").eq(coluna, valor).limit(1).execute().data
     )
 
     if restantes:
@@ -4567,13 +4609,9 @@ def aplicar_estado_acerto(acerto_id, campos_acerto, alocacoes_novas):
     1) remove clientes, 2) reduz valores, 3) atualiza o acerto,
     4) aumenta valores, 5) inclui novos clientes.
     """
-    atuais = (
-        supabase.table("acertos_md_feiras")
-        .select("*")
-        .eq("acerto_id", acerto_id)
-        .execute()
-        .data
-    )
+    atuais = buscar_todos_paginado(lambda: (
+        supabase.table("acertos_md_feiras").select("*").eq("acerto_id", acerto_id)
+    ))
     atuais_por_cliente = {a["feira_id"]: a for a in atuais}
 
     remover = [
@@ -4687,13 +4725,11 @@ def editar_acerto(
 
         original = originais[0]
 
-        alocacoes_originais = (
+        alocacoes_originais = buscar_todos_paginado(lambda: (
             supabase.table("acertos_md_feiras")
             .select("*")
             .eq("acerto_id", acerto_id)
-            .execute()
-            .data
-        )
+        ))
 
     except Exception as erro:
         return (
@@ -4776,13 +4812,11 @@ def excluir_acerto(acerto_id, confirmado):
                 None
             )
 
-        alocacoes_originais = (
+        alocacoes_originais = buscar_todos_paginado(lambda: (
             supabase.table("acertos_md_feiras")
             .select("*")
             .eq("acerto_id", acerto_id)
-            .execute()
-            .data
-        )
+        ))
 
     except Exception as erro:
         return (
@@ -4808,13 +4842,11 @@ def excluir_acerto(acerto_id, confirmado):
             if ainda_existe:
                 atuais = {
                     a["feira_id"]
-                    for a in (
+                    for a in buscar_todos_paginado(lambda: (
                         supabase.table("acertos_md_feiras")
                         .select("*")
                         .eq("acerto_id", acerto_id)
-                        .execute()
-                        .data
-                    )
+                    ))
                 }
 
                 for alocacao in alocacoes_originais:
@@ -4961,16 +4993,7 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
     Exibe os filtros de período, cliente e (opcionalmente) categoria.
     Retorna um dicionário ou None se o período personalizado for inválido.
     """
-    hoje = agora_brasil().date()
-
     colunas = st.columns(3 if com_categoria else 2)
-
-    with colunas[0]:
-        opcao_periodo = st.selectbox(
-            "Período",
-            OPCOES_PERIODO,
-            key=f"{prefixo}_periodo"
-        )
 
     feiras_ordenadas = sorted(
         feiras,
@@ -5003,44 +5026,12 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
                 key=f"{prefixo}_categoria"
             )
 
-    if opcao_periodo == "Personalizado":
-        chave_de = f"{prefixo}_de"
-        chave_ate = f"{prefixo}_ate"
+    periodo = filtro_periodo(prefixo, colunas[0], padrao="Todo o período")
 
-        if chave_de not in st.session_state:
-            st.session_state[chave_de] = hoje.replace(day=1)
+    if periodo is None:
+        return None
 
-        if chave_ate not in st.session_state:
-            st.session_state[chave_ate] = hoje
-
-        col_de, col_ate = st.columns(2)
-
-        with col_de:
-            inicio = st.date_input(
-                "De",
-                format="DD/MM/YYYY",
-                key=chave_de
-            )
-
-        with col_ate:
-            fim = st.date_input(
-                "Até",
-                format="DD/MM/YYYY",
-                key=chave_ate
-            )
-
-        if inicio > fim:
-            st.warning("A data inicial não pode ser posterior à data final.")
-            return None
-
-    else:
-        inicio, fim = calcular_intervalo_periodo(opcao_periodo, hoje)
-
-    if inicio is not None or fim is not None:
-        st.caption(
-            f"Período: {inicio.strftime('%d/%m/%Y')} "
-            f"a {fim.strftime('%d/%m/%Y')}"
-        )
+    inicio, fim = periodo
 
     return {
         "inicio": inicio,
@@ -6349,14 +6340,6 @@ def modulo_financeiro():
 # VISÃO GERAL
 # =====================================================
 
-OPCOES_PERIODO_INICIO = [
-    "Este mês",
-    "Mês anterior",
-    "Últimos 30 dias",
-    "Últimos 3 meses",
-    "Todo o período"
-]
-
 # Atalhos da Visão geral: (rótulo, grupo, módulo, seções a abrir).
 ATALHOS_INICIO = [
     (
@@ -6540,12 +6523,9 @@ def tela_inicio():
         dados = carregar_dados_financeiros()
         produtos = buscar_produtos()
         movimentacoes = buscar_movimentacoes_estoque()
-        associacoes = (
-            supabase.table("produtos_feira")
-            .select("id, produto_id")
-            .execute()
-            .data
-        ) or []
+        associacoes = buscar_todos_paginado(lambda: (
+            supabase.table("produtos_feira").select("id, produto_id")
+        ))
     except Exception:
         st.warning("Não foi possível carregar os indicadores. Tente atualizar a página.")
         return
@@ -6609,26 +6589,13 @@ def tela_inicio():
 
     # Período de análise
     hoje = agora_brasil().date()
-    col_periodo, col_contexto = st.columns([1.25, 3])
-    with col_periodo:
-        opcao_periodo = st.selectbox(
-            "Período de análise",
-            OPCOES_PERIODO_INICIO,
-            key="inicio_periodo"
-        )
+    col_periodo, _ = st.columns([1.25, 3])
+    periodo = filtro_periodo("inicio", col_periodo)
 
-    if opcao_periodo == "Todo o período":
-        inicio, fim = None, None
-        texto_periodo = "Considerando todo o histórico disponível"
-    else:
-        inicio, fim = calcular_intervalo_periodo(opcao_periodo, hoje)
-        texto_periodo = (
-            f"De {inicio.strftime('%d/%m/%Y')} a {fim.strftime('%d/%m/%Y')}"
-        )
+    if periodo is None:
+        return
 
-    with col_contexto:
-        st.markdown(" ")
-        st.caption(texto_periodo)
+    inicio, fim = periodo
 
     resumo = calcular_visao_geral(dados, inicio, fim, None)
     por_dia, por_cliente, por_produto = agregar_desempenho(
@@ -6927,10 +6894,10 @@ def contar_registros(tabela, coluna=None, valor=None):
 
 
 def carregar_registros_tabela(tabela, ordenacao=None):
-    consulta = supabase.table(tabela).select("*")
-    if ordenacao:
-        consulta = consulta.order(ordenacao)
-    return consulta.execute().data or []
+    return buscar_todos_paginado(lambda: (
+        supabase.table(tabela).select("*").order(ordenacao)
+        if ordenacao else supabase.table(tabela).select("*")
+    ))
 
 
 def exibir_contagens_vinculos(titulo, contagens):
@@ -7437,28 +7404,12 @@ def _relatorio_data(valor, tipo="date"):
 
 
 def _relatorio_buscar_todos(tabela, coluna_ordenacao=None, descendente=False):
-    """Consulta todos os registros em páginas para não truncar históricos longos."""
-    pagina = 1000
-    inicio_pagina = 0
-    registros = []
-
-    while True:
-        consulta = supabase.table(tabela).select("*")
-        if coluna_ordenacao:
-            consulta = consulta.order(
-                coluna_ordenacao, desc=descendente
-            )
-        resposta = consulta.range(
-            inicio_pagina, inicio_pagina + pagina - 1
-        ).execute()
-        lote = resposta.data or []
-        registros.extend(lote)
-        if len(lote) < pagina:
-            break
-        inicio_pagina += pagina
-
-    return registros
-
+    """Compatibilidade: carrega todo o histórico usando paginação compartilhada."""
+    return buscar_todos_paginado(lambda: (
+        supabase.table(tabela).select("*").order(
+            coluna_ordenacao, desc=descendente
+        ) if coluna_ordenacao else supabase.table(tabela).select("*")
+    ))
 
 def _relatorio_carregar_dados():
     """Carrega o histórico completo sem alterar registros ou regras de negócio."""
@@ -7497,6 +7448,26 @@ def _relatorio_carregar_dados():
         a["id"]: a.get("produto_id") for a in associacoes
     }
     return dados
+
+
+def _relatorio_data_movimentacao(valor):
+    """
+    Dia da movimentação, com a mesma regra usada para exibi-la: registros
+    antigos (meia-noite) mantêm a data gravada; os demais são convertidos
+    para o horário de Brasília.
+    """
+    if not valor:
+        return None
+    try:
+        momento = converter_para_brasilia(valor)
+        bruto = datetime.fromisoformat(
+            str(valor).strip().replace("Z", "+00:00")
+        ) if not isinstance(valor, datetime) else valor
+        if bruto.hour == 0 and bruto.minute == 0 and bruto.second == 0:
+            return bruto.date()
+        return momento.date()
+    except Exception:
+        return data_para_date(valor)
 
 
 def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
@@ -7557,7 +7528,7 @@ def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
         if (not cliente_id or m.get("feira_id") == cliente_id)
         and (not produto_id or m.get("produto_id") == produto_id)
         and dentro_do_periodo(
-            _relatorio_data(m.get("data_movimentacao")), inicio, fim
+            _relatorio_data_movimentacao(m.get("data_movimentacao")), inicio, fim
         )
     ]
 
@@ -7906,28 +7877,6 @@ def modulo_relatorios():
 
     hoje = agora_brasil().date()
     col_periodo, col_cliente, col_produto, col_canal = st.columns([1.15, 1.2, 1.2, 1])
-    with col_periodo:
-        periodo_opcao = st.selectbox(
-            "Período", OPCOES_PERIODO_INICIO + ["Personalizado"],
-            index=0, key="relatorio_periodo"
-        )
-    inicio, fim = calcular_intervalo_periodo(periodo_opcao, hoje)
-    if periodo_opcao == "Personalizado":
-        col_inicio, col_fim = st.columns(2)
-        with col_inicio:
-            inicio = st.date_input(
-                "Data inicial", value=hoje.replace(day=1),
-                format="DD/MM/YYYY", key="relatorio_data_inicio"
-            )
-        with col_fim:
-            fim = st.date_input(
-                "Data final", value=hoje,
-                format="DD/MM/YYYY", key="relatorio_data_fim"
-            )
-        if inicio > fim:
-            st.warning("A data inicial não pode ser posterior à data final.")
-            return
-
     with col_cliente:
         clientes_opcoes = {"Todos os clientes": None}
         clientes_opcoes.update({
@@ -7958,6 +7907,13 @@ def modulo_relatorios():
             }.get(x, x), key="relatorio_canal"
         )
 
+    periodo = filtro_periodo("relatorio", col_periodo)
+
+    if periodo is None:
+        return
+
+    inicio, fim = periodo
+
     filtrados = _relatorio_filtrar(
         dados, inicio, fim, cliente_id, produto_id, canal_nome
     )
@@ -7971,8 +7927,8 @@ def modulo_relatorios():
     clientes_linhas = _relatorio_tabela_clientes(dados, resumo)
     produtos_linhas = _relatorio_tabela_produtos(dados, resumo)
     periodo_texto = (
-        f"{inicio.strftime('%d/%m/%Y') if inicio else 'Início do histórico'} "
-        f"a {fim.strftime('%d/%m/%Y') if fim else 'hoje'}"
+        "Todo o período" if inicio is None
+        else f"{inicio.strftime('%d/%m/%Y')} a {fim.strftime('%d/%m/%Y')}"
     )
 
     st.divider()
