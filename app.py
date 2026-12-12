@@ -99,10 +99,17 @@ def abrir_secao(estado):
     for chave, valor in estado.items():
         st.session_state[chave] = valor
 
+    # Troca a identidade dos menus, para que o menu aberto se feche.
+    st.session_state["versao_menu"] = (
+        st.session_state.get("versao_menu", 0) + 1
+    )
+
 
 def menu_acoes(chave, acoes):
     """Menu de três pontos com atalhos para funções que já existem na tela."""
-    with st.popover("⋯", help="Ações"):
+    versao = st.session_state.get("versao_menu", 0)
+
+    with st.popover("⋯", help="Ações", key=f"menu_{chave}_{versao}"):
         for indice, (rotulo, icone, estado) in enumerate(acoes):
             st.button(
                 rotulo,
@@ -1639,6 +1646,9 @@ def modulo_produtos_feira():
                         ("Editar", ":material/edit:", {
                             "secao_produtos_feira": "Editar associação",
                             "editar_associacao_id": associacao["id"]
+                        }),
+                        ("Excluir associação", ":material/delete:", {
+                            "confirmar_exclusao_associacao_id": associacao["id"]
                         })
                     ])
 
@@ -1735,16 +1745,6 @@ def modulo_produtos_feira():
                                 "confirmar_exclusao_associacao_id", None
                             )
                             st.rerun()
-                else:
-                    if st.button(
-                        "Excluir associação",
-                        key=f"solicitar_excluir_associacao_{chave_exclusao}",
-                        use_container_width=True
-                    ):
-                        st.session_state[
-                            "confirmar_exclusao_associacao_id"
-                        ] = associacao_id_lista
-                        st.rerun()
 
     elif secao == "Editar associação":
         st.subheader("Editar produto associado ao cliente")
@@ -6424,14 +6424,14 @@ ATALHOS_INICIO = [
         {"secao_vendas": "Nova venda"}
     ),
     (
-        "Registrar despesa", "Financeiro", "Financeiro",
+        "Registrar despesa", "Gestão", "Financeiro",
         {
             "secao_financeiro": "Despesas",
             "secao_despesas": "Nova despesa"
         }
     ),
     (
-        "Registrar acerto", "Financeiro", "Financeiro",
+        "Registrar acerto", "Gestão", "Financeiro",
         {
             "secao_financeiro": "Acertos Mano Down",
             "secao_acertos": "Novo acerto"
@@ -8303,8 +8303,7 @@ GRUPOS_NAVEGACAO = {
     "Visão geral": ["Visão geral"],
     "Cadastros e produtos": ["Clientes", "Produtos", "Produtos por cliente"],
     "Vendas e estoque": ["Vendas", "Estoque"],
-    "Financeiro": ["Financeiro"],
-    "Relatórios": ["Relatórios"],
+    "Gestão": ["Financeiro", "Relatórios"],
     "Sistema": ["Configurações"]
 }
 
@@ -8513,7 +8512,7 @@ def tela_principal():
         pagina = modulos[0]
 
     for nome_grupo, modulos_grupo in GRUPOS_NAVEGACAO.items():
-        if len(modulos_grupo) > 1:
+        if nome_grupo != "Visão geral":
             st.sidebar.caption(nome_grupo.upper())
 
         for modulo in modulos_grupo:
