@@ -1,3 +1,4 @@
+import itertools
 import re
 import streamlit as st
 from supabase import create_client
@@ -64,6 +65,53 @@ def buscar_produtos():
     return buscar_todos_paginado(lambda: (
         supabase.table("produtos").select("*").order("nome")
     ))
+
+
+# =====================================================
+# COMPONENTES VISUAIS
+# =====================================================
+
+# Reinicia a cada execução da página e garante uma chave única por cartão.
+_contador_cartoes = itertools.count()
+
+
+def cartao():
+    """Contêiner com borda, no padrão visual de cartão do sistema."""
+    return st.container(border=True, key=f"gc_card_{next(_contador_cartoes)}")
+
+
+CORES_SELO = {
+    "sucesso": ("green", ":material/check_circle:"),
+    "neutro": ("gray", ":material/remove_circle:"),
+    "aviso": ("orange", ":material/schedule:"),
+    "erro": ("red", ":material/error:")
+}
+
+
+def selo(texto, tipo, destino=None):
+    """Selo de situação (ícone, texto e cor)."""
+    cor, icone = CORES_SELO[tipo]
+    (destino or st).badge(texto, icon=icone, color=cor)
+
+
+def abrir_secao(estado):
+    """Abre uma seção já com o registro selecionado (usado nos menus)."""
+    for chave, valor in estado.items():
+        st.session_state[chave] = valor
+
+
+def menu_acoes(chave, acoes):
+    """Menu de três pontos com atalhos para funções que já existem na tela."""
+    with st.popover("⋯", help="Ações"):
+        for indice, (rotulo, icone, estado) in enumerate(acoes):
+            st.button(
+                rotulo,
+                icon=icone,
+                key=f"acao_{chave}_{indice}",
+                on_click=abrir_secao,
+                args=(estado,),
+                use_container_width=True
+            )
 
 
 def formatar_data(valor):
@@ -165,11 +213,19 @@ def formatar_data_movimentacao(valor, padrao="Data não informada"):
 # =====================================================
 
 def tela_login():
+    st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
+    aplicar_cores_do_tema()
+
+    _, centro, _ = st.columns([1, 1.3, 1])
+    with centro:
+        formulario_login()
+
+
+def formulario_login():
     st.title("Gestão de Clientes")
     st.caption("Gestão simples, organizada e integrada.")
-    st.divider()
 
-    with st.container(border=True):
+    with cartao():
         st.subheader("Acesso ao sistema")
 
         with st.form("form_login"):
@@ -184,6 +240,7 @@ def tela_login():
             )
             entrar = st.form_submit_button(
                 "Entrar",
+                type="primary",
                 use_container_width=True
             )
 
@@ -636,7 +693,7 @@ def modulo_feiras():
             key="nova_observacoes"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
 
         if st.button(
             "Salvar cliente",
@@ -694,8 +751,20 @@ def modulo_feiras():
             )
 
             for feira in feiras_filtradas:
-                with st.container(border=True):
-                    st.markdown(f"**{feira['nome']}**")
+                with cartao():
+                    col_nome, col_menu = st.columns([8, 1])
+                    col_nome.markdown(f"**{feira['nome']}**")
+                    with col_menu:
+                        menu_acoes(f"cliente_{feira['id']}", [
+                            ("Editar", ":material/edit:", {
+                                "secao_feiras": "Editar cliente",
+                                "editar_cliente_id": feira["id"]
+                            }),
+                            ("Duplicar", ":material/content_copy:", {
+                                "secao_feiras": "Duplicar cliente",
+                                "duplicar_cliente_id": feira["id"]
+                            })
+                        ])
                     col_local, col_inicio, col_fim = st.columns(3)
 
                     col_local.caption("Local")
@@ -785,7 +854,7 @@ def modulo_feiras():
                 key=f"editar_observacoes_{chave}"
             )
 
-            st.caption("* Campos obrigatórios")
+            st.caption("\\* Campos obrigatórios")
 
             if st.button(
                 "Salvar alterações",
@@ -1024,7 +1093,7 @@ def modulo_produtos():
             key="novo_produto_ativo"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
 
         if st.button(
             "Salvar produto",
@@ -1081,8 +1150,8 @@ def modulo_produtos():
             )
 
             for produto in produtos_filtrados:
-                with st.container(border=True):
-                    col_info, col_status = st.columns([4, 1])
+                with cartao():
+                    col_info, col_status, col_menu = st.columns([6, 2, 1])
 
                     with col_info:
                         st.markdown(f"**{produto['nome']}**")
@@ -1095,9 +1164,21 @@ def modulo_produtos():
 
                     with col_status:
                         if produto.get("ativo", True):
-                            st.success("Ativo")
+                            selo("Ativo", "sucesso")
                         else:
-                            st.caption("Inativo")
+                            selo("Inativo", "neutro")
+
+                    with col_menu:
+                        menu_acoes(f"produto_{produto['id']}", [
+                            ("Editar", ":material/edit:", {
+                                "secao_produtos": "Editar produto",
+                                "editar_produto_id": produto["id"]
+                            }),
+                            ("Duplicar", ":material/content_copy:", {
+                                "secao_produtos": "Duplicar produto",
+                                "duplicar_produto_id": produto["id"]
+                            })
+                        ])
 
     elif secao == "Editar produto":
         st.subheader("Editar informações do produto")
@@ -1155,7 +1236,7 @@ def modulo_produtos():
                 key=f"editar_produto_ativo_{chave}"
             )
 
-            st.caption("* Campos obrigatórios")
+            st.caption("\\* Campos obrigatórios")
 
             if st.button(
                 "Salvar alterações",
@@ -1444,7 +1525,7 @@ def modulo_produtos_feira():
             key="pf_observacoes"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
         st.caption(
             "A quantidade levada fica registrada como informação inicial. "
             "O saldo real será controlado no módulo Estoque."
@@ -1545,13 +1626,21 @@ def modulo_produtos_feira():
                 associacao["feira_id"], {}
             )
 
-            with st.container(border=True):
-                st.markdown(
+            with cartao():
+                col_nome, col_menu = st.columns([8, 1])
+                col_nome.markdown(
                     f"**{produto.get('nome', 'Produto não encontrado')}**"
                 )
-                st.caption(
+                col_nome.caption(
                     f"Cliente: {feira.get('nome', 'Não encontrado')}"
                 )
+                with col_menu:
+                    menu_acoes(f"associacao_{associacao['id']}", [
+                        ("Editar", ":material/edit:", {
+                            "secao_produtos_feira": "Editar associação",
+                            "editar_associacao_id": associacao["id"]
+                        })
+                    ])
 
                 col_base, col_percentual, col_preco, col_qtd = st.columns(4)
 
@@ -1664,8 +1753,12 @@ def modulo_produtos_feira():
             st.info("Não existem associações disponíveis para edição.")
             return
 
+        if st.session_state.get("editar_associacao_id") not in associacoes_por_id:
+            st.session_state.pop("editar_associacao_id", None)
+
         associacao_id = st.selectbox(
             "Selecione a associação",
+            key="editar_associacao_id",
             options=list(associacoes_por_id.keys()),
             format_func=lambda item_id: (
                 produtos_por_id.get(
@@ -1739,7 +1832,7 @@ def modulo_produtos_feira():
             key=f"pf_editar_observacoes_{chave}"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
         st.caption(
             "A alteração desta quantidade não movimenta o estoque. "
             "O saldo real será controlado no módulo Estoque."
@@ -1972,24 +2065,20 @@ def modulo_estoque():
                         "CENTRAL"
                     )
 
-                    with st.container(border=True):
-                        st.markdown(f"**{produto['nome']}**")
-
-                        col_saldo, col_status = st.columns(2)
-
+                    with cartao():
+                        col_nome, col_saldo, col_status = st.columns(
+                            [4, 2, 2], vertical_alignment="center"
+                        )
+                        col_nome.markdown(f"**{produto['nome']}**")
                         col_saldo.caption("Saldo no estoque central")
-                        col_saldo.write(f"{saldo} unidade(s)")
-
-                        col_status.caption("Situação")
+                        col_saldo.write(f"**{saldo}** unidade(s)")
 
                         if saldo > 0:
-                            col_status.success("Com estoque")
+                            selo("Com estoque", "sucesso", col_status)
                         elif saldo == 0:
-                            col_status.info("Sem estoque")
+                            selo("Sem estoque", "neutro", col_status)
                         else:
-                            col_status.error(
-                                "Saldo negativo — verificar"
-                            )
+                            selo("Saldo negativo — verificar", "erro", col_status)
 
         else:
             st.subheader("Estoque por cliente")
@@ -2062,25 +2151,20 @@ def modulo_estoque():
                             feira_consulta_id
                         )
 
-                        with st.container(border=True):
-                            st.markdown(f"**{produto['nome']}**")
-                            col_saldo, col_status = st.columns(2)
-
-                            col_saldo.caption(
-                                "Saldo disponível no cliente"
+                        with cartao():
+                            col_nome, col_saldo, col_status = st.columns(
+                                [4, 2, 2], vertical_alignment="center"
                             )
-                            col_saldo.write(f"{saldo} unidade(s)")
-
-                            col_status.caption("Situação")
+                            col_nome.markdown(f"**{produto['nome']}**")
+                            col_saldo.caption("Saldo disponível no cliente")
+                            col_saldo.write(f"**{saldo}** unidade(s)")
 
                             if saldo > 0:
-                                col_status.success("Com estoque")
+                                selo("Com estoque", "sucesso", col_status)
                             elif saldo == 0:
-                                col_status.info("Sem estoque")
+                                selo("Sem estoque", "neutro", col_status)
                             else:
-                                col_status.error(
-                                    "Saldo negativo — verificar"
-                                )
+                                selo("Saldo negativo — verificar", "erro", col_status)
 
     elif secao == "Nova movimentação":
         st.subheader("Registrar movimentação")
@@ -2469,7 +2553,7 @@ def modulo_estoque():
                 movimento.get("data_movimentacao")
             )
 
-            with st.container(border=True):
+            with cartao():
                 st.markdown(
                     f"**{produto.get('nome', 'Produto não encontrado')}**"
                 )
@@ -2983,34 +3067,60 @@ def processar_cancelamento_venda(venda_id, motivo, confirmado):
 # MÓDULO VENDAS
 # =====================================================
 
-def atualizar_preco_venda():
-    """
-    Atualiza o preço praticado quando o usuário seleciona
-    outro produto. O preço pode continuar sendo editado manualmente.
-    """
-    associacao_id = st.session_state.get("venda_produto")
+def ajustar_item_venda(associacao, cliente_id, passo, saldo):
+    """Botões − e + da nova venda."""
+    for item in st.session_state.venda_itens_rascunho:
+        if item["produto_feira_id"] == associacao["id"]:
+            item["quantidade"] = max(1, min(saldo, item["quantidade"] + passo))
+            return
 
-    precos = st.session_state.get(
-        "venda_precos_por_associacao",
-        {}
-    )
+    if passo > 0 and saldo > 0:
+        preco = float(associacao["preco_venda_publico"])
+        st.session_state.venda_itens_rascunho.append({
+            "produto_feira_id": associacao["id"],
+            "feira_id": cliente_id,
+            "quantidade": 1,
+            "valor_base_unitario": float(associacao["valor_base_unitario"]),
+            "preco_publico_unitario": preco,
+            "preco_praticado_unitario": preco
+        })
 
-    if associacao_id in precos:
-        st.session_state["venda_preco_praticado"] = float(
-            precos[associacao_id]
-        )
+
+def digitar_item_venda(associacao_id, chave, campo, saldo):
+    """Quantidade ou preço digitados no item."""
+    valor = st.session_state.get(chave)
+
+    if valor is None or valor < 0:
+        st.session_state["aviso_item_venda"] = "Informe um valor válido."
+        return
+
+    if campo == "quantidade":
+        if valor < 1:
+            st.session_state["aviso_item_venda"] = (
+                "Informe uma quantidade maior que zero."
+            )
+            return
+
+        if valor > saldo:
+            st.session_state["aviso_item_venda"] = (
+                "Quantidade indisponível. O saldo atual deste produto "
+                f"é de {saldo} unidade(s)."
+            )
+            return
+
+        valor = int(valor)
+    else:
+        valor = float(valor)
+
+    for item in st.session_state.venda_itens_rascunho:
+        if item["produto_feira_id"] == associacao_id:
+            item[campo] = valor
 
 
 def modulo_vendas():
 
     if "venda_itens_rascunho" not in st.session_state:
         st.session_state.venda_itens_rascunho = []
-
-    # Reinicia a quantidade antes da criação do widget.
-    # Isso evita erro do Streamlit ao alterar o estado
-    # de um campo depois que ele já foi exibido.
-    if st.session_state.pop("resetar_quantidade_venda", False):
-        st.session_state["venda_quantidade"] = None
 
     # Mensagem de confirmação da inclusão de um produto.
     mensagem_item = st.session_state.pop(
@@ -3026,12 +3136,8 @@ def modulo_vendas():
             "venda_data",
             "venda_hora",
             "venda_forma_pagamento",
-            # Preserva o cliente selecionado após registrar a venda.
-            "venda_produto",
-            "venda_quantidade",
-            "venda_preco_praticado",
-            "venda_preco_associacao_anterior",
-            "venda_precos_por_associacao"
+            # O cliente selecionado é preservado após registrar a venda.
+            "venda_busca"
         ]:
             st.session_state.pop(chave, None)
 
@@ -3167,10 +3273,11 @@ def modulo_vendas():
         st.session_state["venda_cliente_preservado"] = cliente_id
 
         with col_canal:
-            canal = st.selectbox(
+            canal = st.radio(
                 "Canal da venda *",
                 options=["MANO_DOWN", "DIRETA"],
                 format_func=nome_canal_venda,
+                horizontal=True,
                 key="venda_canal"
             )
 
@@ -3211,7 +3318,7 @@ def modulo_vendas():
                 key="venda_hora"
             )
 
-        forma_pagamento = st.selectbox(
+        forma_pagamento = st.radio(
             "Forma de pagamento",
             [
                 "Pix",
@@ -3220,6 +3327,7 @@ def modulo_vendas():
                 "Cartão de crédito",
                 "Transferência bancária"
             ],
+            horizontal=True,
             key="venda_forma_pagamento"
         )
 
@@ -3283,149 +3391,74 @@ def modulo_vendas():
             )
             return
 
-        opcoes_associacoes = {
-            a["id"]: a for a in associacoes_cliente
+        produtos_venda = sorted(
+            associacoes_cliente,
+            key=lambda a: produtos_por_id[a["produto_id"]]["nome"].casefold()
+        )
+
+        if len(produtos_venda) > 6:
+            busca_venda = st.text_input(
+                "Buscar produto",
+                placeholder="Digite o nome do produto...",
+                key="venda_busca"
+            )
+            produtos_venda = [
+                a for a in produtos_venda
+                if busca_venda.lower()
+                in produtos_por_id[a["produto_id"]]["nome"].lower()
+            ]
+
+            if not produtos_venda:
+                st.info("Nenhum produto encontrado com esse nome.")
+
+        st.caption("Toque em + para incluir o produto na venda.")
+
+        itens_por_associacao = {
+            item["produto_feira_id"]: item
+            for item in st.session_state.venda_itens_rascunho
         }
 
-        # Guarda os preços públicos de cada associação.
-        # O callback utiliza essa informação para atualizar
-        # o preço praticado quando outro produto é selecionado.
-        st.session_state["venda_precos_por_associacao"] = {
-            a["id"]: float(a["preco_venda_publico"])
-            for a in associacoes_cliente
-        }
+        colunas_produtos = st.columns(2)
 
-        # Se o cliente mudou e o produto anterior não pertence
-        # à lista atual, seleciona o primeiro produto disponível.
-        produto_atual = st.session_state.get("venda_produto")
+        for posicao, associacao in enumerate(produtos_venda):
+            associacao_id = associacao["id"]
+            saldo_disponivel = int(saldos_por_associacao[associacao_id])
+            preco_publico = float(associacao["preco_venda_publico"])
+            item = itens_por_associacao.get(associacao_id)
+            quantidade_atual = item["quantidade"] if item else 0
 
-        if produto_atual not in opcoes_associacoes:
-            primeiro_id = list(opcoes_associacoes.keys())[0]
+            with colunas_produtos[posicao % 2]:
+                with cartao():
+                    st.markdown(
+                        f"**{produtos_por_id[associacao['produto_id']]['nome']}**"
+                    )
+                    st.caption(
+                        f"{formatar_moeda(preco_publico)} · "
+                        f"{saldo_disponivel} em estoque"
+                    )
 
-            st.session_state["venda_produto"] = primeiro_id
-            st.session_state["venda_preco_praticado"] = float(
-                opcoes_associacoes[primeiro_id]["preco_venda_publico"]
-            )
-
-        # Inicializa o preço caso ainda não exista.
-        produto_selecionado_id = st.session_state["venda_produto"]
-
-        if "venda_preco_praticado" not in st.session_state:
-            st.session_state["venda_preco_praticado"] = float(
-                opcoes_associacoes[produto_selecionado_id][
-                    "preco_venda_publico"
-                ]
-            )
-
-        if "venda_quantidade" not in st.session_state:
-            st.session_state["venda_quantidade"] = None
-
-        col_produto, col_quantidade = st.columns([2, 1])
-
-        with col_produto:
-            associacao_id = st.selectbox(
-                "Produto *",
-                options=list(opcoes_associacoes.keys()),
-                format_func=lambda item_id: (
-                    produtos_por_id[
-                        opcoes_associacoes[item_id]["produto_id"]
-                    ]["nome"]
-                ),
-                key="venda_produto",
-                on_change=atualizar_preco_venda
-            )
-
-        associacao_selecionada = opcoes_associacoes[associacao_id]
-        saldo_disponivel = int(saldos_por_associacao[associacao_id])
-
-        st.caption(f"Estoque disponível neste cliente: **{saldo_disponivel} unidade(s)**")
-
-        # O campo não limita a quantidade pelo saldo. Assim, o usuário
-        # consegue informar o valor desejado e recebe uma validação clara
-        # em português ao tentar adicionar um item acima do estoque.
-        with col_quantidade:
-            quantidade = st.number_input(
-                "Quantidade *",
-                min_value=1,
-                value=None,
-                placeholder="Ex.: 2",
-                step=1,
-                key="venda_quantidade"
-            )
-
-        preco_publico = float(
-            associacao_selecionada["preco_venda_publico"]
-        )
-
-        valor_base = float(
-            associacao_selecionada["valor_base_unitario"]
-        )
-
-        st.caption(
-            f"Preço público cadastrado: {formatar_moeda(preco_publico)}"
-        )
-
-        preco_praticado = st.number_input(
-            "Preço praticado por unidade (R$) *",
-            min_value=0.0,
-            placeholder="Ex.: 23,00",
-            step=0.50,
-            format="%.2f",
-            key="venda_preco_praticado"
-        )
-
-        st.caption(
-            "O valor-base e o preço público serão registrados "
-            "automaticamente conforme o cadastro do produto para este cliente. "
-            "Você pode alterar o preço praticado nesta venda."
-        )
-
-        if st.button(
-            "Adicionar produto",
-            use_container_width=True
-        ):
-            if quantidade is None or quantidade <= 0:
-                st.warning("Informe uma quantidade maior que zero.")
-
-            elif quantidade > saldo_disponivel:
-                st.warning(
-                    f"Quantidade indisponível. O saldo atual deste produto "
-                    f"é de {saldo_disponivel} unidade(s)."
-                )
-
-            elif preco_praticado is None:
-                st.warning("Informe o preço praticado por unidade.")
-            elif preco_praticado < 0:
-                st.warning("O preço praticado não pode ser negativo.")
-
-            elif any(
-                item["produto_feira_id"] == associacao_id
-                for item in st.session_state.venda_itens_rascunho
-            ):
-                st.warning(
-                    "Este produto já foi adicionado. "
-                    "Remova o item anterior para incluí-lo novamente."
-                )
-
-            else:
-                st.session_state.venda_itens_rascunho.append({
-                    "produto_feira_id": associacao_id,
-                    "feira_id": cliente_id,
-                    "quantidade": int(quantidade),
-                    "valor_base_unitario": valor_base,
-                    "preco_publico_unitario": preco_publico,
-                    "preco_praticado_unitario": float(preco_praticado)
-                })
-
-                # O reinício da quantidade será feito no início
-                # da próxima execução, antes da criação do widget.
-                st.session_state["resetar_quantidade_venda"] = True
-
-                st.session_state["mensagem_item_venda"] = (
-                    "Produto adicionado à venda com sucesso!"
-                )
-
-                st.rerun()
+                    # Linha que não se empilha em telas estreitas.
+                    with st.container(
+                        horizontal=True, vertical_alignment="center"
+                    ):
+                        st.button(
+                            "−",
+                            key=f"menos_{associacao_id}",
+                            help="Diminuir (use Remover para tirar o item)",
+                            disabled=quantidade_atual <= 1,
+                            on_click=ajustar_item_venda,
+                            args=(associacao, cliente_id, -1, saldo_disponivel)
+                        )
+                        st.markdown(f"**{quantidade_atual}**", width="content")
+                        st.button(
+                            "+",
+                            key=f"mais_{associacao_id}",
+                            type="primary",
+                            help="Adicionar uma unidade",
+                            disabled=quantidade_atual >= saldo_disponivel,
+                            on_click=ajustar_item_venda,
+                            args=(associacao, cliente_id, 1, saldo_disponivel)
+                        )
 
         # -------------------------------------------------
         # ITENS ADICIONADOS
@@ -3434,91 +3467,117 @@ def modulo_vendas():
         if mensagem_item:
             st.success(mensagem_item)
 
+        aviso_item = st.session_state.pop("aviso_item_venda", None)
+
+        if aviso_item:
+            st.warning(aviso_item)
+
         if st.session_state.venda_itens_rascunho:
-            st.divider()
-            st.markdown("**Itens adicionados**")
+            st.markdown("#### Itens adicionados")
 
             total_praticado = 0.0
             total_receber = 0.0
+            unidades = 0
 
-            for indice, item in enumerate(
-                st.session_state.venda_itens_rascunho
-            ):
-                associacao = associacoes_por_id.get(
-                    item["produto_feira_id"],
-                    {}
-                )
-
+            for item in st.session_state.venda_itens_rascunho:
+                associacao_id = item["produto_feira_id"]
+                associacao = associacoes_por_id.get(associacao_id, {})
                 produto = produtos_por_id.get(
-                    associacao.get("produto_id"),
-                    {}
+                    associacao.get("produto_id"), {}
                 )
-
-                nome_produto = produto.get(
-                    "nome",
-                    "Produto não encontrado"
-                )
+                nome_produto = produto.get("nome", "Produto não encontrado")
+                saldo_item = int(saldos_por_associacao.get(associacao_id, 0))
 
                 subtotal = (
-                    item["quantidade"]
-                    * item["preco_praticado_unitario"]
+                    item["quantidade"] * item["preco_praticado_unitario"]
                 )
 
                 if canal == "MANO_DOWN":
                     valor_item_receber = (
-                        item["quantidade"]
-                        * item["valor_base_unitario"]
+                        item["quantidade"] * item["valor_base_unitario"]
                     )
                 else:
                     valor_item_receber = subtotal
 
                 total_praticado += subtotal
                 total_receber += valor_item_receber
+                unidades += item["quantidade"]
 
-                with st.container(border=True):
-                    col_info, col_remover = st.columns([5, 1])
+                chave_qtd = f"item_qtd_{associacao_id}"
+                chave_preco = f"item_preco_{associacao_id}"
+                # O rascunho é a referência; os campos apenas o refletem.
+                st.session_state[chave_qtd] = int(item["quantidade"])
+                st.session_state[chave_preco] = float(
+                    item["preco_praticado_unitario"]
+                )
 
-                    with col_info:
-                        st.markdown(f"**{nome_produto}**")
-                        st.caption(
-                            f"{item['quantidade']} unidade(s) × "
-                            f"{formatar_moeda(item['preco_praticado_unitario'])}"
+                with cartao():
+                    col_nome, col_subtotal = st.columns([3, 1])
+                    col_nome.markdown(f"**{nome_produto}**")
+                    col_subtotal.markdown(f"**{formatar_moeda(subtotal)}**")
+
+                    col_qtd, col_preco = st.columns(2)
+
+                    with col_qtd:
+                        st.number_input(
+                            "Quantidade *",
+                            min_value=1,
+                            step=1,
+                            key=chave_qtd,
+                            on_change=digitar_item_venda,
+                            args=(associacao_id, chave_qtd,
+                                  "quantidade", saldo_item)
                         )
-                        st.write(
-                            f"Subtotal: {formatar_moeda(subtotal)}"
+
+                    with col_preco:
+                        st.number_input(
+                            "Preço praticado por unidade (R$) *",
+                            min_value=0.0,
+                            step=0.50,
+                            format="%.2f",
+                            key=chave_preco,
+                            on_change=digitar_item_venda,
+                            args=(associacao_id, chave_preco,
+                                  "preco_praticado_unitario", saldo_item)
                         )
 
-                    with col_remover:
-                        chave_remocao = f"confirmar_remocao_item_{indice}"
-                        if st.button(
-                            "Remover",
-                            key=f"remover_item_venda_{indice}"
-                        ):
-                            st.session_state[chave_remocao] = True
-                            st.rerun()
+                    chave_remocao = f"confirmar_remocao_item_{associacao_id}"
 
                     if st.session_state.get(chave_remocao, False):
-                        st.warning(f"Confirma a remoção de **{nome_produto}** desta venda?")
+                        st.warning(
+                            f"Confirma a remoção de **{nome_produto}** "
+                            "desta venda?"
+                        )
                         col_confirmar, col_manter = st.columns(2)
+
                         with col_confirmar:
                             if st.button(
                                 "Confirmar remoção",
                                 type="primary",
-                                key=f"confirmar_remover_item_{indice}"
+                                key=f"confirmar_remover_item_{associacao_id}"
                             ):
-                                st.session_state.venda_itens_rascunho.pop(indice)
+                                st.session_state.venda_itens_rascunho.remove(item)
                                 st.session_state.pop(chave_remocao, None)
-                                st.session_state.mensagem_item_venda = "Produto removido da venda."
+                                st.session_state.mensagem_item_venda = (
+                                    "Produto removido da venda."
+                                )
                                 st.rerun()
+
                         with col_manter:
                             if st.button(
                                 "Manter item",
-                                key=f"manter_item_venda_{indice}"
+                                key=f"manter_item_venda_{associacao_id}"
                             ):
                                 st.session_state.pop(chave_remocao, None)
                                 st.rerun()
-
-            st.divider()
+                    else:
+                        if st.button(
+                            "Remover",
+                            icon=":material/delete:",
+                            key=f"remover_item_venda_{associacao_id}"
+                        ):
+                            st.session_state[chave_remocao] = True
+                            st.rerun()
 
             col_total, col_receber = st.columns(2)
 
@@ -3531,6 +3590,8 @@ def modulo_vendas():
                 "Valor a receber",
                 formatar_moeda(total_receber)
             )
+
+            st.caption(f"{unidades} unidade(s) nesta venda.")
 
             if canal == "MANO_DOWN":
                 st.caption(
@@ -3546,7 +3607,7 @@ def modulo_vendas():
             key="venda_observacoes"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
 
         aviso_salvar = st.session_state.pop("aviso_salvar_venda", None)
 
@@ -3681,7 +3742,7 @@ def modulo_vendas():
                 venda.get("data_venda")
             )
 
-            with st.container(border=True):
+            with cartao():
                 col_titulo, col_status = st.columns([4, 1])
 
                 with col_titulo:
@@ -3695,9 +3756,9 @@ def modulo_vendas():
 
                 with col_status:
                     if venda.get("status") == "ATIVA":
-                        st.success("Ativa")
+                        selo("Ativa", "sucesso")
                     else:
-                        st.error("Cancelada")
+                        selo("Cancelada", "erro")
 
                 col_canal, col_pagamento, col_itens = st.columns(3)
 
@@ -5181,7 +5242,7 @@ def area_contas_receber(dados):
     for conta in lista:
         cliente = dados["feiras_por_id"].get(conta["feira_id"], {})
 
-        with st.container(border=True):
+        with cartao():
             col_nome, col_status = st.columns([4, 1])
 
             with col_nome:
@@ -5191,11 +5252,11 @@ def area_contas_receber(dados):
 
             with col_status:
                 if conta["situacao"] == "PENDENTE":
-                    st.warning("Pendente")
+                    selo("Pendente", "aviso")
                 elif conta["situacao"] == "QUITADO":
-                    st.success("Quitado")
+                    selo("Quitado", "sucesso")
                 else:
-                    st.error("Verificar")
+                    selo("Verificar", "erro")
 
             col_devido, col_recebido, col_pendente = st.columns(3)
 
@@ -5373,8 +5434,16 @@ def area_acertos(dados):
             alocado_c = sum(centavos(a["valor_alocado"]) for a in aloc_acerto)
             total_c = centavos(acerto.get("valor_total_recebido"))
 
-            with st.container(border=True):
-                col_valor, col_data, col_ref = st.columns(3)
+            with cartao():
+                col_valor, col_data, col_ref, col_menu = st.columns([3, 3, 3, 1])
+
+                with col_menu:
+                    menu_acoes(f"acerto_{acerto['id']}", [
+                        ("Editar", ":material/edit:", {
+                            "secao_acertos": "Editar acerto",
+                            "editar_acerto_id": acerto["id"]
+                        })
+                    ])
 
                 col_valor.caption("Valor recebido")
                 col_valor.write(f"**{moeda(total_c / 100)}**")
@@ -5579,7 +5648,7 @@ def area_acertos(dados):
             key="acerto_observacoes"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
         st.caption(
             "O acerto representa a entrada do dinheiro e reduz o saldo a "
             "receber. Ele não é uma venda e não aumenta o faturamento."
@@ -5781,7 +5850,7 @@ def area_acertos(dados):
             key=f"editar_acerto_observacoes_{chave}"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
         st.caption(
             "Ao salvar, o saldo a receber dos clientes é recalculado "
             "automaticamente."
@@ -5972,8 +6041,16 @@ def area_despesas(dados):
             return
 
         for despesa in despesas_filtradas:
-            with st.container(border=True):
-                col_info, col_valor = st.columns([3, 1])
+            with cartao():
+                col_info, col_valor, col_menu = st.columns([6, 2, 1])
+
+                with col_menu:
+                    menu_acoes(f"despesa_{despesa['id']}", [
+                        ("Editar", ":material/edit:", {
+                            "secao_despesas": "Editar despesa",
+                            "editar_despesa_id": despesa["id"]
+                        })
+                    ])
 
                 with col_info:
                     st.markdown(f"**{despesa.get('descricao') or 'Sem descrição'}**")
@@ -6060,7 +6137,7 @@ def area_despesas(dados):
             key="despesa_observacoes"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
 
         aviso_despesa = st.session_state.pop("aviso_despesa", None)
 
@@ -6222,7 +6299,7 @@ def area_despesas(dados):
             key=f"editar_despesa_observacoes_{chave}"
         )
 
-        st.caption("* Campos obrigatórios")
+        st.caption("\\* Campos obrigatórios")
 
         editando = trava_ativa("trava_editar_despesa")
 
@@ -6371,6 +6448,15 @@ ATALHOS_INICIO = [
 ]
 
 
+ICONES_ATALHOS = {
+    "Nova venda": ":material/add_shopping_cart:",
+    "Registrar despesa": ":material/receipt_long:",
+    "Registrar acerto": ":material/handshake:",
+    "Movimentar estoque": ":material/swap_horiz:",
+    "Novo cliente": ":material/person_add:"
+}
+
+
 def ir_para_tela(grupo, modulo, secoes=None):
     """Navega para um módulo (usado por atalhos); roda antes da página."""
     st.session_state["nav_grupo"] = grupo
@@ -6488,18 +6574,6 @@ def tela_inicio():
             margin-top: -0.55rem;
             margin-bottom: 1.1rem;
         }
-        div[data-testid="stMetric"] {
-            padding: 0.15rem 0;
-        }
-        div[data-testid="stMetricLabel"] p {
-            font-size: 0.82rem;
-            font-weight: 550;
-        }
-        div[data-testid="stMetricValue"] {
-            font-size: clamp(1.35rem, 2vw, 1.85rem);
-            font-weight: 650;
-            letter-spacing: -0.035em;
-        }
         .gc-section-caption {
             color: var(--text-color);
             opacity: 0.68;
@@ -6581,6 +6655,8 @@ def tela_inicio():
                 rotulo,
                 key=f"atalho_{rotulo}",
                 use_container_width=True,
+                icon=ICONES_ATALHOS.get(rotulo),
+                type="primary" if rotulo == "Nova venda" else "secondary",
                 on_click=ir_para_tela,
                 args=(grupo, modulo, secoes)
             )
@@ -6621,7 +6697,7 @@ def tela_inicio():
         for coluna, indicador in zip(colunas, indicadores[linha * 3:(linha + 1) * 3]):
             rotulo, valor, apoio = indicador
             with coluna:
-                with st.container(border=True):
+                with cartao():
                     st.metric(rotulo, valor)
                     st.caption(apoio)
 
@@ -6629,17 +6705,17 @@ def tela_inicio():
     st.markdown("#### Composição dos recebimentos")
     col_direta, col_md, col_pendente = st.columns(3)
     with col_direta:
-        with st.container(border=True):
+        with cartao():
             st.caption("Vendas diretas")
             st.subheader(moeda(resumo["recebido_diretas"]))
             st.caption("Recebidas no registro da venda")
     with col_md:
-        with st.container(border=True):
+        with cartao():
             st.caption("Recebido do Mano Down")
             st.subheader(moeda(resumo["recebido_md"]))
             st.caption("Acertos alocados no período")
     with col_pendente:
-        with st.container(border=True):
+        with cartao():
             st.caption("Valor praticado no Mano Down")
             st.subheader(moeda(resumo["md_praticado"]))
             st.caption("Vendas do canal Mano Down no período")
@@ -6733,7 +6809,7 @@ def tela_inicio():
     st.markdown("#### Destaques do período")
     col_clientes, col_produtos = st.columns(2)
     with col_clientes:
-        with st.container(border=True):
+        with cartao():
             st.markdown("**Clientes com maior faturamento**")
             melhores = sorted(
                 por_cliente.items(), key=lambda item: -item[1]["faturamento_c"]
@@ -6748,7 +6824,7 @@ def tela_inicio():
                     st.caption(f"{c['vendas']} venda(s)")
 
     with col_produtos:
-        with st.container(border=True):
+        with cartao():
             st.markdown("**Produtos mais vendidos**")
             mais_vendidos = sorted(
                 por_produto.items(), key=lambda item: -item[1]["quantidade"]
@@ -6767,7 +6843,7 @@ def tela_inicio():
     st.markdown("#### Acompanhamento da operação")
     col_pendentes, col_vendas = st.columns(2)
     with col_pendentes:
-        with st.container(border=True):
+        with cartao():
             st.markdown("**Saldos pendentes do Mano Down**")
             pendentes = sorted(
                 [c for c in contas.values() if c["situacao"] == "PENDENTE"],
@@ -6784,7 +6860,7 @@ def tela_inicio():
                     )
 
     with col_vendas:
-        with st.container(border=True):
+        with cartao():
             st.markdown("**Últimas vendas**")
             def momento_da_venda(venda):
                 try:
@@ -7306,6 +7382,7 @@ def modulo_gerenciamento_dados():
 
     with aba_reset:
         st.subheader("Reset geral dos dados operacionais")
+        selo("Zona de perigo: ação sem volta", "erro")
         st.error(
             "Esta operação apaga todos os clientes, produtos, associações, vendas, "
             "itens de venda, movimentações de estoque, despesas, acertos e alocações. "
@@ -7788,17 +7865,17 @@ def _relatorio_montar_pdf(titulo, periodo, filtros, secoes):
     estilos = getSampleStyleSheet()
     estilos.add(ParagraphStyle(
         name="GC_Title", parent=estilos["Title"], fontName="Helvetica-Bold",
-        fontSize=20, leading=24, textColor=colors.HexColor("#24415F"),
+        fontSize=20, leading=24, textColor=colors.HexColor("#1F4268"),
         alignment=TA_LEFT, spaceAfter=5 * mm
     ))
     estilos.add(ParagraphStyle(
         name="GC_Section", parent=estilos["Heading2"], fontName="Helvetica-Bold",
-        fontSize=12, leading=15, textColor=colors.HexColor("#315F8A"),
+        fontSize=12, leading=15, textColor=colors.HexColor("#2F5F91"),
         spaceBefore=5 * mm, spaceAfter=2.5 * mm
     ))
     estilos.add(ParagraphStyle(
         name="GC_Small", parent=estilos["BodyText"], fontSize=8,
-        leading=10, textColor=colors.HexColor("#536273")
+        leading=10, textColor=colors.HexColor("#5B6676")
     ))
     elementos = [
         Paragraph("GESTÃO DE CLIENTES", estilos["GC_Small"]),
@@ -7826,14 +7903,14 @@ def _relatorio_montar_pdf(titulo, periodo, filtros, secoes):
                 matriz.append([str(linha.get(c, "")) for c in cabecalhos])
             tabela = Table(matriz, repeatRows=1, hAlign="LEFT")
             tabela.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EEF4")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#24415F")),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EAF1F8")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1F4268")),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                 ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
                 ("FONTSIZE", (0, 0), (-1, -1), 7.5),
                 ("LEADING", (0, 0), (-1, -1), 9),
-                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#D8DEE5")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FB")]),
+                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E4E7EC")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F9")]),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 5),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 5),
@@ -7848,10 +7925,10 @@ def _relatorio_montar_pdf(titulo, periodo, filtros, secoes):
     def rodape(canvas, documento):
         canvas.saveState()
         largura, _ = A4
-        canvas.setStrokeColor(colors.HexColor("#D8DEE5"))
+        canvas.setStrokeColor(colors.HexColor("#E4E7EC"))
         canvas.line(17 * mm, 13 * mm, largura - 17 * mm, 13 * mm)
         canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.HexColor("#657487"))
+        canvas.setFillColor(colors.HexColor("#5B6676"))
         canvas.drawString(17 * mm, 8 * mm, "Gestão de Clientes")
         canvas.drawRightString(largura - 17 * mm, 8 * mm, f"Página {documento.page}")
         canvas.restoreState()
@@ -8231,6 +8308,18 @@ GRUPOS_NAVEGACAO = {
     "Sistema": ["Configurações"]
 }
 
+ICONES_MODULOS = {
+    "Visão geral": ":material/dashboard:",
+    "Clientes": ":material/group:",
+    "Produtos": ":material/inventory_2:",
+    "Produtos por cliente": ":material/sell:",
+    "Vendas": ":material/point_of_sale:",
+    "Estoque": ":material/warehouse:",
+    "Financeiro": ":material/payments:",
+    "Relatórios": ":material/bar_chart:",
+    "Configurações": ":material/settings:"
+}
+
 SECOES_INICIAIS = {
     "Clientes": ("secao_feiras", "Lista de clientes"),
     "Produtos": ("secao_produtos", "Lista de produtos"),
@@ -8247,270 +8336,162 @@ SECOES_INICIAIS = {
 
 ESTILO_GLOBAL = """
 <style>
-/* Identidade visual compartilhada por todos os módulos */
-:root {
-    --gc-accent: #4776A8;
-    --gc-accent-hover: #365F8B;
-    --gc-accent-soft: rgba(71, 118, 168, 0.10);
-    --gc-border: rgba(128, 128, 128, 0.22);
-    --gc-surface: rgba(128, 128, 128, 0.045);
-    --gc-radius: 0.8rem;
-}
-
-/* Estrutura e hierarquia tipográfica */
-.main .block-container {
-    padding-top: 1.7rem;
+/* Estrutura e tipografia */
+[data-testid="stMainBlockContainer"] {
+    max-width: 1200px;
+    padding-top: 3.5rem;
     padding-bottom: 3rem;
-    max-width: 1500px;
 }
-.main h1 {
-    font-size: clamp(1.65rem, 2.4vw, 2.05rem);
-    font-weight: 680;
-    letter-spacing: -0.035em;
-    line-height: 1.2;
-    margin-bottom: 0.25rem;
-}
-.main h2 {
-    font-size: 1.28rem;
-    font-weight: 640;
+[data-testid="stMain"] h1 {
+    font-size: 1.75rem;
+    font-weight: 700;
     letter-spacing: -0.02em;
-    line-height: 1.3;
+    padding-bottom: 0.6rem;
 }
-.main h3 {
-    font-size: 1.04rem;
-    font-weight: 630;
-    letter-spacing: -0.01em;
-}
-.main [data-testid="stCaptionContainer"] {
-    line-height: 1.45;
+[data-testid="stMain"] h2 { font-size: 1.25rem; font-weight: 650; }
+[data-testid="stMain"] h3 { font-size: 1.1rem; font-weight: 650; }
+[data-testid="stMain"] h4 { font-size: 1rem; font-weight: 650; }
+
+/* Cartões */
+[class*="st-key-gc_card_"] {
+    border-radius: 12px;
 }
 
-/* Cartões e contêineres usados nas listagens e painéis */
-div[data-testid="stVerticalBlockBorderWrapper"] {
-    border-color: var(--gc-border);
-    border-radius: var(--gc-radius);
+/* Indicadores */
+[data-testid="stMetric"] {
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
 }
-div[data-testid="stVerticalBlockBorderWrapper"] > div {
-    border-radius: var(--gc-radius);
+[data-testid="stMetricLabel"] p { font-size: 0.85rem; font-weight: 500; }
+[data-testid="stMetricValue"] {
+    font-size: clamp(1.35rem, 2vw, 1.75rem);
+    font-weight: 700;
 }
-
-/* Campos, seletores e formulários */
-div[data-baseweb="input"] > div,
-div[data-baseweb="textarea"] > div,
-div[data-baseweb="select"] > div {
-    border-radius: 0.55rem;
-}
-div[data-testid="stForm"] {
-    border: 1px solid var(--gc-border);
-    border-radius: var(--gc-radius);
-    padding: 1.15rem 1.25rem;
-    background: var(--gc-surface);
-}
-div[data-testid="stTextInput"] label,
-div[data-testid="stTextArea"] label,
-div[data-testid="stNumberInput"] label,
-div[data-testid="stDateInput"] label,
-div[data-testid="stSelectbox"] label,
-div[data-testid="stMultiSelect"] label {
-    font-weight: 560;
+[class*="st-key-gc_card_"] [data-testid="stMetric"] {
+    border: 0;
+    padding: 0;
+    background: transparent;
 }
 
-/* Botões e ações */
-.stButton > button,
-.stDownloadButton > button,
-.stFormSubmitButton > button {
-    min-height: 2.45rem;
-    border-radius: 0.55rem;
-    font-weight: 580;
-    transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+/* Botões: área de toque confortável */
+[data-testid="stMain"] button[data-testid^="stBaseButton"] {
+    min-height: 44px;
+    font-weight: 550;
 }
-.stButton > button[kind="primary"],
-.stFormSubmitButton > button[kind="primary"] {
-    background: var(--gc-accent);
-    border-color: var(--gc-accent);
-}
-.stButton > button[kind="primary"]:hover,
-.stFormSubmitButton > button[kind="primary"]:hover {
-    background: var(--gc-accent-hover);
-    border-color: var(--gc-accent-hover);
-}
-.stButton > button:not([kind="primary"]):hover,
-.stDownloadButton > button:hover {
-    border-color: var(--gc-accent);
-    color: var(--gc-accent);
+[data-testid="stMain"] [class*="st-key-mais_"] button,
+[data-testid="stMain"] [class*="st-key-menos_"] button {
+    min-width: 48px;
+    font-size: 1.25rem;
 }
 
-/* Indicadores e métricas */
-div[data-testid="stMetric"] {
-    padding: 0.85rem 1rem;
-    border: 1px solid var(--gc-border);
-    border-radius: 0.7rem;
-    background: var(--gc-surface);
-    min-height: 6rem;
+/* Menu lateral */
+section[data-testid="stSidebar"] [class*="st-key-nav_btn_"] button {
+    justify-content: flex-start;
+    min-height: 40px;
+    padding: 0.35rem 0.75rem;
 }
-div[data-testid="stMetricLabel"] p {
-    font-size: 0.82rem;
-    font-weight: 560;
-}
-div[data-testid="stMetricValue"] {
-    font-size: clamp(1.3rem, 1.9vw, 1.75rem);
-    font-weight: 660;
-    letter-spacing: -0.035em;
+section[data-testid="stSidebar"] [class*="st-key-nav_btn_"] button > div {
+    justify-content: flex-start;
 }
 
-/* Tabelas e editores */
-div[data-testid="stDataFrame"],
-div[data-testid="stDataEditor"] {
-    border: 1px solid var(--gc-border);
-    border-radius: 0.7rem;
-    overflow: hidden;
-}
-
-/* Abas, seletores segmentados e divisores */
-button[data-baseweb="tab"] {
-    font-weight: 570;
-}
-div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-    background-color: var(--gc-accent);
-}
-div[data-testid="stSegmentedControl"] button[aria-pressed="true"] {
-    border-color: var(--gc-accent);
-}
-hr {
-    border-color: var(--gc-border);
-    margin-top: 1.25rem;
-    margin-bottom: 1.25rem;
-}
-
-/* Alertas e mensagens de retorno */
-div[data-testid="stAlert"] {
-    border-radius: 0.65rem;
-}
-div[data-testid="stNotification"] {
-    border-radius: 0.65rem;
-}
-
-/* Áreas expansíveis: histórico, detalhes e confirmações */
-details[data-testid="stExpander"] {
-    border: 1px solid var(--gc-border);
-    border-radius: 0.7rem;
-    overflow: hidden;
-}
-details[data-testid="stExpander"] summary {
-    font-weight: 570;
-}
-
-/* Navegação lateral */
-section[data-testid="stSidebar"] {
-    border-right: 1px solid var(--gc-border);
-}
-section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h1,
-section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {
-    letter-spacing: -0.025em;
-}
-
-/* Gráficos */
-div[data-testid="stPlotlyChart"],
-div[data-testid="stVegaLiteChart"] {
-    border-radius: 0.7rem;
-}
-
-/* Ajustes responsivos */
-@media (max-width: 768px) {
-    .main .block-container {
-        padding-top: 1rem;
-        padding-bottom: 2rem;
-        padding-left: 1rem;
-        padding-right: 1rem;
-    }
-    div[data-testid="stForm"] {
-        padding: 0.85rem;
-    }
-    div[data-testid="stMetric"] {
-        padding: 0.65rem 0.75rem;
-        min-height: auto;
-    }
-    .stButton > button,
-    .stDownloadButton > button,
-    .stFormSubmitButton > button {
-        min-height: 2.65rem;
-    }
-}
-</style>
-"""
-
-
-ESTILO_NAVEGACAO = """
-<style>
-/* Navegação principal na lateral: grupos e módulos bem delimitados. */
-section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] [role="radiogroup"],
-section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] [role="radiogroup"] {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.18rem;
-}
-section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label,
-section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label {
-    padding: 0.48rem 0.65rem;
-    margin: 0;
-    border-radius: 0.5rem;
-    cursor: pointer;
-}
-section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label:has(input:checked),
-section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label:has(input:checked) {
-    background: rgba(71, 118, 168, 0.13);
-    border-left: 3px solid #4776A8;
-    font-weight: 650;
-}
-section[data-testid="stSidebar"] [class*="st-key-nav_grupo"] label:hover,
-section[data-testid="stSidebar"] [class*="st-key-nav_modulo_"] label:hover {
-    background: rgba(128, 128, 128, 0.10);
-}
-
-/* Seletores internos dos módulos apresentados como abas horizontais.
-   Mantêm o radio para que apenas a área selecionada seja renderizada. */
-div[class*="st-key-secao_"] [role="radiogroup"] {
-    display: flex;
+/* Seções de cada módulo como abas */
+div[class*="st-key-secao_"] [data-testid="stRadioGroup"] {
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 0.25rem;
     border-bottom: 1px solid rgba(128, 128, 128, 0.25);
-    padding-bottom: 0.35rem;
 }
-div[class*="st-key-secao_"] label [data-baseweb="radio"] > div:first-child,
-div[class*="st-key-secao_"] label [role="radio"] {
-    display: none;
-}
-div[class*="st-key-secao_"] label {
-    padding: 0.48rem 0.85rem;
+div[class*="st-key-secao_"] label[data-testid="stRadioOption"] {
+    padding: 0.6rem 0.9rem;
     margin: 0;
-    border-radius: 0.5rem 0.5rem 0 0;
     border-bottom: 2px solid transparent;
     cursor: pointer;
 }
-div[class*="st-key-secao_"] label:has(input:checked) {
-    background: rgba(71, 118, 168, 0.10);
-    border-bottom-color: #4776A8;
-    font-weight: 620;
+div[class*="st-key-secao_"] label[data-testid="stRadioOption"] > div > div:first-child,
+div[class*="st-key-venda_"] label[data-testid="stRadioOption"] > div > div:first-child {
+    display: none;
 }
-div[class*="st-key-secao_"] label:hover {
-    background: rgba(128, 128, 128, 0.10);
+div[class*="st-key-secao_"] label[data-selected="true"] {
+    border-bottom-color: #2F5F91;
+}
+div[class*="st-key-secao_"] label[data-selected="true"] p { font-weight: 650; }
+
+/* Canal, pagamento e modalidade como botões de escolha */
+div[class*="st-key-venda_"] [data-testid="stRadioGroup"] {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+div[class*="st-key-venda_"] label[data-testid="stRadioOption"] {
+    min-height: 44px;
+    margin: 0;
+    padding: 0.5rem 1rem;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 8px;
+    align-items: center;
+    cursor: pointer;
+}
+div[class*="st-key-venda_"] label[data-selected="true"] {
+    border-color: #2F5F91;
+    box-shadow: inset 0 0 0 1px #2F5F91;
+    background: rgba(71, 118, 168, 0.12);
+}
+div[class*="st-key-venda_"] label[data-selected="true"] p { font-weight: 600; }
+
+/* Divisores e espaçamentos */
+[data-testid="stMain"] hr { margin: 0.25rem 0; }
+section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.2rem; }
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { margin-top: 0.7rem; }
+[class*="st-key-atalho_"] button p { white-space: normal; line-height: 1.2; }
+
+[data-testid="stDataFrame"] { border-radius: 10px; overflow: hidden; }
+
+@media (max-width: 768px) {
+    /* Indicadores dois a dois, para o conteúdo aparecer antes. */
+    [data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) > [data-testid="stColumn"] {
+        min-width: calc(50% - 0.5rem);
+        flex: 1 1 calc(50% - 0.5rem);
+    }
+    [data-testid="stMetric"] { padding: 0.7rem 0.8rem; }
+    [data-testid="stMetricValue"] { font-size: 1.3rem; }
+    [data-testid="stMainBlockContainer"] {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
 }
 </style>
 """
+
+# Fundo branco dos cartões: só com o tema claro do config.toml ativo, para
+# nunca deixar texto claro sobre fundo branco em um tema escuro.
+ESTILO_CORES_CLARAS = """
+<style>
+[class*="st-key-gc_card_"], [data-testid="stMetric"], [data-testid="stForm"] {
+    background: #FFFFFF;
+}
+[class*="st-key-gc_card_"] { border-color: #E4E7EC; }
+[data-testid="stMetric"] { border-color: #E4E7EC; }
+section[data-testid="stSidebar"] [class*="st-key-nav_btn_"] button[data-testid="stBaseButton-primary"] {
+    background: #EAF1F8;
+    border-color: #EAF1F8;
+    color: #1F4268;
+}
+</style>
+"""
+
+
+def aplicar_cores_do_tema():
+    if st.get_option("theme.base") == "light":
+        st.markdown(ESTILO_CORES_CLARAS, unsafe_allow_html=True)
 
 
 def tela_principal():
 
     st.markdown(ESTILO_GLOBAL, unsafe_allow_html=True)
-    st.markdown(ESTILO_NAVEGACAO, unsafe_allow_html=True)
 
     # A navegação principal fica na barra lateral, que o próprio
     # Streamlit permite recolher e expandir conforme o espaço disponível.
+    aplicar_cores_do_tema()
     st.sidebar.title("Gestão de Clientes")
-    st.sidebar.caption(st.session_state.usuario_email)
-    st.sidebar.divider()
-    st.sidebar.caption("NAVEGAÇÃO")
 
     # Migra a seleção de sessões abertas antes da renomeação do grupo.
     if st.session_state.get("nav_grupo") == "Cadastros":
@@ -8520,29 +8501,37 @@ def tela_principal():
     if chave_antiga_modulo in st.session_state and chave_nova_modulo not in st.session_state:
         st.session_state[chave_nova_modulo] = st.session_state[chave_antiga_modulo]
 
-    grupo = st.sidebar.radio(
-        "Grupo de módulos",
-        list(GRUPOS_NAVEGACAO),
-        key="nav_grupo",
-        label_visibility="collapsed"
-    )
+    grupo = st.session_state.get("nav_grupo")
+
+    if grupo not in GRUPOS_NAVEGACAO:
+        grupo = next(iter(GRUPOS_NAVEGACAO))
 
     modulos = GRUPOS_NAVEGACAO[grupo]
+    pagina = st.session_state.get(f"nav_modulo_{grupo}")
 
-    if len(modulos) > 1:
-        st.sidebar.caption("MÓDULOS")
-        pagina = st.sidebar.radio(
-            "Módulo",
-            modulos,
-            key=f"nav_modulo_{grupo}",
-            label_visibility="collapsed"
-        )
-    else:
+    if pagina not in modulos:
         pagina = modulos[0]
 
+    for nome_grupo, modulos_grupo in GRUPOS_NAVEGACAO.items():
+        if len(modulos_grupo) > 1:
+            st.sidebar.caption(nome_grupo.upper())
+
+        for modulo in modulos_grupo:
+            st.sidebar.button(
+                modulo,
+                key=f"nav_btn_{modulo}",
+                icon=ICONES_MODULOS[modulo],
+                type="primary" if modulo == pagina else "tertiary",
+                use_container_width=True,
+                on_click=ir_para_tela,
+                args=(nome_grupo, modulo)
+            )
+
     st.sidebar.divider()
+    st.sidebar.text(st.session_state.usuario_email)
     if st.sidebar.button(
         "Sair da conta",
+        icon=":material/logout:",
         use_container_width=True
     ):
         try:
