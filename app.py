@@ -1897,6 +1897,10 @@ def modulo_estoque():
         p for p in produtos if p.get("ativo", True)
     ]
 
+    # Reserva o topo da tela para os indicadores. Eles são preenchidos
+    # mais abaixo, depois da escolha da visualização e do cliente.
+    area_indicadores = st.container()
+
     st.divider()
 
     secao = st.radio(
@@ -1941,12 +1945,12 @@ def modulo_estoque():
 
                 unidades_central += saldo
 
-            col1, col2, col3 = st.columns(3)
-            col1.metric("Produtos cadastrados", len(produtos))
-            col2.metric("Produtos com saldo central", produtos_com_saldo)
-            col3.metric("Unidades no estoque central", unidades_central)
+            with area_indicadores:
+                col1, col2, col3 = st.columns(3)
+                col1.metric("Produtos cadastrados", len(produtos))
+                col2.metric("Produtos com saldo central", produtos_com_saldo)
+                col3.metric("Unidades no estoque central", unidades_central)
 
-            st.divider()
             st.subheader("Estoque central")
 
             busca = st.text_input(
@@ -2021,17 +2025,18 @@ def modulo_estoque():
 
                     unidades_cliente += saldo
 
-                st.subheader(f"Estoque de {nome_cliente_estoque}")
+                with area_indicadores:
+                    st.subheader(f"Estoque de {nome_cliente_estoque}")
 
-                col1, col2 = st.columns(2)
-                col1.metric(
-                    "Produtos com saldo",
-                    produtos_com_saldo_cliente
-                )
-                col2.metric(
-                    "Unidades no estoque deste cliente",
-                    unidades_cliente
-                )
+                    col1, col2 = st.columns(2)
+                    col1.metric(
+                        "Produtos com saldo",
+                        produtos_com_saldo_cliente
+                    )
+                    col2.metric(
+                        "Unidades no estoque deste cliente",
+                        unidades_cliente
+                    )
 
                 st.divider()
 
@@ -3082,20 +3087,26 @@ def modulo_vendas():
         venda_id = item["venda_id"]
         itens_por_venda.setdefault(venda_id, []).append(item)
 
-    vendas_ativas = sum(
-        1 for venda in vendas
-        if venda.get("status") == "ATIVA"
-    )
+    # Reserva o topo da tela para os indicadores. Eles são preenchidos
+    # mais abaixo, depois que o filtro de cliente já foi lido.
+    area_indicadores = st.container()
 
-    vendas_canceladas = sum(
-        1 for venda in vendas
-        if venda.get("status") == "CANCELADA"
-    )
+    def exibir_indicadores(vendas_do_escopo):
+        vendas_ativas = sum(
+            1 for venda in vendas_do_escopo
+            if venda.get("status") == "ATIVA"
+        )
 
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Vendas registradas", len(vendas))
-    col2.metric("Vendas ativas", vendas_ativas)
-    col3.metric("Vendas canceladas", vendas_canceladas)
+        vendas_canceladas = sum(
+            1 for venda in vendas_do_escopo
+            if venda.get("status") == "CANCELADA"
+        )
+
+        with area_indicadores:
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Vendas registradas", len(vendas_do_escopo))
+            col2.metric("Vendas ativas", vendas_ativas)
+            col3.metric("Vendas canceladas", vendas_canceladas)
 
     st.divider()
 
@@ -3114,6 +3125,9 @@ def modulo_vendas():
     # -------------------------------------------------
 
     if secao == "Nova venda":
+        # Nesta área não há filtro de cliente: totais gerais.
+        exibir_indicadores(vendas)
+
         st.subheader("Registrar nova venda")
 
         if not feiras:
@@ -3618,6 +3632,7 @@ def modulo_vendas():
         st.subheader("Vendas registradas")
 
         if not vendas:
+            exibir_indicadores(vendas)
             st.info("Nenhuma venda registrada até o momento.")
             return
 
@@ -3645,16 +3660,19 @@ def modulo_vendas():
                 }[valor]
             )
 
-        vendas_filtradas = [
+        vendas_do_cliente = [
             venda for venda in vendas
-            if (
-                filtro_cliente == "TODOS"
-                or venda["feira_id"] == filtro_cliente
-            )
-            and (
-                filtro_status == "TODAS"
-                or venda.get("status") == filtro_status
-            )
+            if filtro_cliente == "TODOS"
+            or venda["feira_id"] == filtro_cliente
+        ]
+
+        # Os indicadores acompanham apenas o filtro de cliente.
+        exibir_indicadores(vendas_do_cliente)
+
+        vendas_filtradas = [
+            venda for venda in vendas_do_cliente
+            if filtro_status == "TODAS"
+            or venda.get("status") == filtro_status
         ]
 
         st.caption(
