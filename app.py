@@ -4230,12 +4230,17 @@ def calcular_contas_receber(dados):
     return contas
 
 
-def calcular_visao_geral(dados, inicio, fim, feira_id):
+def calcular_visao_geral(dados, inicio, fim, feira_ids):
     """
     Indicadores financeiros. Vendas respeitam o período pela data da venda,
     acertos pela data do recebimento e despesas pela data da despesa.
     O saldo a receber do Mano Down é sempre o saldo atual (acumulado).
+
+    feira_ids: lista de IDs de clientes; None ou lista vazia = todos.
+    Com clientes selecionados, ficam de fora as despesas sem cliente e os
+    depósitos não alocados.
     """
+    selecionados = set(feira_ids) if feira_ids else None
     faturamento_c = 0
     diretas_c = 0
     md_praticado_c = 0
@@ -4244,7 +4249,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
         if venda.get("status") != "ATIVA":
             continue
 
-        if feira_id and venda["feira_id"] != feira_id:
+        if selecionados and venda["feira_id"] not in selecionados:
             continue
 
         if not dentro_do_periodo(venda_para_data(venda), inicio, fim):
@@ -4269,7 +4274,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
         if not acerto:
             continue
 
-        if feira_id and alocacao["feira_id"] != feira_id:
+        if selecionados and alocacao["feira_id"] not in selecionados:
             continue
 
         dia = data_para_date(acerto.get("data_recebimento"))
@@ -4286,7 +4291,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
     # Valor de depósitos ainda não associado a clientes (só sem filtro de cliente).
     nao_alocado_c = 0
 
-    if not feira_id:
+    if not selecionados:
         for acerto in dados["acertos"]:
             dia = data_para_date(acerto.get("data_recebimento"))
 
@@ -4304,7 +4309,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
     despesas_c = 0
 
     for despesa in dados["despesas"]:
-        if feira_id and despesa.get("feira_id") != feira_id:
+        if selecionados and despesa.get("feira_id") not in selecionados:
             continue
 
         if not dentro_do_periodo(
@@ -4316,8 +4321,11 @@ def calcular_visao_geral(dados, inicio, fim, feira_id):
 
     contas = calcular_contas_receber(dados)
 
-    if feira_id:
-        contas_consideradas = [contas[feira_id]] if feira_id in contas else []
+    if selecionados:
+        contas_consideradas = [
+            conta for feira_id, conta in contas.items()
+            if feira_id in selecionados
+        ]
     else:
         contas_consideradas = list(contas.values())
 
@@ -5106,18 +5114,61 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
 # MÓDULO FINANCEIRO
 # =====================================================
 
+def filtros_visao_geral(feiras):
+    """
+    Filtros de período e de clientes (seleção múltipla) da Visão geral.
+    Retorna (inicio, fim, feira_ids), com feira_ids = None para todos os
+    clientes, ou None se o período personalizado for inválido.
+    """
+    colunas = st.columns(2)
+
+    feiras_ordenadas = sorted(
+        feiras,
+        key=lambda f: (f.get("nome") or "").casefold()
+    )
+    ids = [f["id"] for f in feiras_ordenadas]
+    nomes = {f["id"]: f["nome"] for f in feiras}
+    chave = "fin_vg_clientes"
+
+    # Descarta da seleção clientes que deixaram de existir.
+    if chave in st.session_state:
+        st.session_state[chave] = [
+            item_id for item_id in st.session_state[chave] if item_id in nomes
+        ]
+
+    with colunas[1]:
+        selecionados = st.multiselect(
+            "Clientes",
+            options=ids,
+            format_func=lambda item_id: nomes[item_id],
+            placeholder="Todos os clientes",
+            help="Deixe em branco para ver todos os clientes.",
+            key=chave
+        )
+
+    periodo = filtro_periodo("fin_vg", colunas[0], padrao="Todo o período")
+
+    if periodo is None:
+        return None
+
+    inicio, fim = periodo
+
+    # Marcar todos equivale a "Todos os clientes" (inclui despesas gerais).
+    if not selecionados or len(selecionados) == len(ids):
+        selecionados = None
+
+    return inicio, fim, selecionados
+
+
 def area_visao_geral(dados):
-    filtros = filtros_financeiros("fin_vg", dados["feiras"])
+    filtros = filtros_visao_geral(dados["feiras"])
 
     if filtros is None:
         return
 
-    resumo = calcular_visao_geral(
-        dados,
-        filtros["inicio"],
-        filtros["fim"],
-        filtros["feira_id"]
-    )
+    inicio, fim, feira_ids = filtros
+
+    resumo = calcular_visao_geral(dados, inicio, fim, feira_ids)
 
     st.divider()
 
@@ -5148,6 +5199,12 @@ def area_visao_geral(dados):
     col4, col5, _ = st.columns(3)
 
     col4.metric("Total de despesas", moeda(resumo["despesas"]))
+
+    if feira_ids:
+        col4.caption(
+            "Somente dos clientes selecionados; despesas sem cliente "
+            "vinculado ficam de fora."
+        )
 
     col5.metric(
         "Resultado financeiro",
