@@ -1,5 +1,6 @@
 import itertools
 import re
+import unicodedata
 import streamlit as st
 from supabase import create_client
 from datetime import date, datetime, time, timedelta, timezone
@@ -5114,6 +5115,127 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
 # MÓDULO FINANCEIRO
 # =====================================================
 
+# Seleção de clientes da Visão geral (lista de IDs).
+CHAVE_CLIENTES_VG = "fin_vg_clientes"
+
+# A partir desta quantidade de clientes, a lista ganha busca e rolagem.
+LIMITE_LISTA_SIMPLES_VG = 8
+
+
+def normalizar_busca(texto):
+    """Texto sem acentos e sem diferença entre maiúsculas e minúsculas."""
+    decomposto = unicodedata.normalize("NFKD", texto or "")
+    return "".join(
+        c for c in decomposto if not unicodedata.combining(c)
+    ).casefold()
+
+
+def escapar_markdown(texto):
+    """Mostra o nome exatamente como foi cadastrado nos rótulos."""
+    return re.sub(r"([\\`*_\[\]<>~$:])", r"\\\1", texto or "")
+
+
+def alternar_cliente_vg(item_id, chave_caixa):
+    """Inclui ou retira da seleção o cliente marcado ou desmarcado."""
+    selecionados = [
+        i for i in st.session_state.get(CHAVE_CLIENTES_VG, []) if i != item_id
+    ]
+
+    if st.session_state[chave_caixa]:
+        selecionados.append(item_id)
+
+    st.session_state[CHAVE_CLIENTES_VG] = selecionados
+
+
+def limpar_clientes_vg():
+    st.session_state[CHAVE_CLIENTES_VG] = []
+    st.session_state["fin_vg_busca"] = ""
+
+
+def seletor_clientes_visao_geral(feiras_ordenadas):
+    """
+    Seletor compacto de vários clientes: um botão que abre a lista com
+    caixas de seleção. Retorna a lista de IDs marcados.
+    """
+    nomes = {f["id"]: f.get("nome") or "" for f in feiras_ordenadas}
+
+    # Descarta da seleção clientes que deixaram de existir.
+    selecionados = [
+        i for i in st.session_state.get(CHAVE_CLIENTES_VG, []) if i in nomes
+    ]
+    st.session_state[CHAVE_CLIENTES_VG] = selecionados
+
+    total = len(selecionados)
+
+    if total == 0:
+        resumo = "todos"
+    elif total == 1:
+        resumo = "1 selecionado"
+    else:
+        resumo = f"{total} selecionados"
+
+    with st.container(gap="xxsmall"):
+        st.markdown(":small[Clientes]")
+
+        with st.popover(
+            f"Selecionar clientes · {resumo}",
+            icon=":material/checklist:",
+            width="stretch",
+            key="fin_vg_popover"
+        ):
+            st.markdown(
+                "**Marque ou desmarque os clientes que deseja incluir na visão "
+                "financeira.**"
+            )
+
+            if total == 0:
+                st.caption("Nenhum marcado: a visão mostra todos os clientes.")
+            else:
+                st.caption(
+                    f"{total} de {len(nomes)} "
+                    f"{'cliente selecionado' if total == 1 else 'clientes selecionados'}."
+                )
+
+            st.button(
+                "Limpar seleção",
+                icon=":material/filter_alt_off:",
+                key="fin_vg_limpar",
+                on_click=limpar_clientes_vg,
+                disabled=total == 0
+            )
+
+            lista_longa = len(nomes) > LIMITE_LISTA_SIMPLES_VG
+            busca = ""
+
+            if lista_longa:
+                busca = st.text_input(
+                    "Pesquisar cliente",
+                    placeholder="Digite parte do nome e pressione Enter",
+                    key="fin_vg_busca"
+                )
+
+            termo = normalizar_busca(busca.strip())
+            visiveis = [i for i in nomes if termo in normalizar_busca(nomes[i])]
+
+            with st.container(height=260 if lista_longa else "content"):
+                if not visiveis:
+                    st.caption("Nenhum cliente encontrado.")
+
+                for item_id in visiveis:
+                    chave_caixa = f"fin_vg_cli_{item_id}"
+                    st.session_state[chave_caixa] = item_id in selecionados
+                    st.checkbox(
+                        escapar_markdown(nomes[item_id]),
+                        key=chave_caixa,
+                        on_change=alternar_cliente_vg,
+                        args=(item_id, chave_caixa)
+                    )
+
+        st.caption("Clique para escolher ou alterar os clientes.")
+
+    return list(selecionados)
+
+
 def filtros_visao_geral(feiras):
     """
     Filtros de período e de clientes (seleção múltipla) da Visão geral.
@@ -5126,25 +5248,9 @@ def filtros_visao_geral(feiras):
         feiras,
         key=lambda f: (f.get("nome") or "").casefold()
     )
-    ids = [f["id"] for f in feiras_ordenadas]
-    nomes = {f["id"]: f["nome"] for f in feiras}
-    chave = "fin_vg_clientes"
-
-    # Descarta da seleção clientes que deixaram de existir.
-    if chave in st.session_state:
-        st.session_state[chave] = [
-            item_id for item_id in st.session_state[chave] if item_id in nomes
-        ]
 
     with colunas[1]:
-        selecionados = st.multiselect(
-            "Clientes",
-            options=ids,
-            format_func=lambda item_id: nomes[item_id],
-            placeholder="Todos os clientes",
-            help="Deixe em branco para ver todos os clientes.",
-            key=chave
-        )
+        selecionados = seletor_clientes_visao_geral(feiras_ordenadas)
 
     periodo = filtro_periodo("fin_vg", colunas[0], padrao="Todo o período")
 
@@ -5154,7 +5260,7 @@ def filtros_visao_geral(feiras):
     inicio, fim = periodo
 
     # Marcar todos equivale a "Todos os clientes" (inclui despesas gerais).
-    if not selecionados or len(selecionados) == len(ids):
+    if not selecionados or len(selecionados) == len(feiras_ordenadas):
         selecionados = None
 
     return inicio, fim, selecionados
