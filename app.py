@@ -5058,6 +5058,126 @@ def exibir_aviso_financeiro(chave):
         st.caption(detalhe_aviso)
 
 
+# A partir desta quantidade de clientes, a lista ganha busca e rolagem.
+LIMITE_LISTA_SIMPLES = 8
+
+
+def normalizar_busca(texto):
+    """Texto sem acentos e sem diferença entre maiúsculas e minúsculas."""
+    decomposto = unicodedata.normalize("NFKD", texto or "")
+    return "".join(
+        c for c in decomposto if not unicodedata.combining(c)
+    ).casefold()
+
+
+def escapar_markdown(texto):
+    """Mostra o nome exatamente como foi cadastrado nos rótulos."""
+    return re.sub(r"([\\`*_\[\]<>~$:])", r"\\\1", texto or "")
+
+
+def alternar_cliente(chave_selecao, item_id, chave_caixa):
+    """Inclui ou retira da seleção o cliente marcado ou desmarcado."""
+    selecionados = [
+        i for i in st.session_state.get(chave_selecao, []) if i != item_id
+    ]
+
+    if st.session_state[chave_caixa]:
+        selecionados.append(item_id)
+
+    st.session_state[chave_selecao] = selecionados
+
+
+def limpar_selecao_clientes(chave_selecao, chave_busca):
+    st.session_state[chave_selecao] = []
+    st.session_state[chave_busca] = ""
+
+
+def seletor_clientes(
+    prefixo, nomes, rotulo, instrucao, resumo_vazio, texto_vazio
+):
+    """
+    Seletor compacto de vários clientes: um botão que abre a lista com
+    caixas de seleção. `nomes` é um dicionário {id: nome}, já na ordem de
+    exibição. A seleção (lista de IDs) fica em "{prefixo}_clientes".
+    """
+    chave_selecao = f"{prefixo}_clientes"
+    chave_busca = f"{prefixo}_busca"
+
+    # Descarta da seleção clientes que deixaram de existir.
+    selecionados = [
+        i for i in st.session_state.get(chave_selecao, []) if i in nomes
+    ]
+    st.session_state[chave_selecao] = selecionados
+
+    total = len(selecionados)
+
+    if total == 0:
+        resumo = resumo_vazio
+    elif total == 1:
+        resumo = "1 selecionado"
+    else:
+        resumo = f"{total} selecionados"
+
+    with st.container(gap="xxsmall"):
+        st.markdown(f":small[{rotulo}]")
+
+        with st.popover(
+            f"Selecionar clientes · {resumo}",
+            icon=":material/checklist:",
+            width="stretch",
+            key=f"{prefixo}_popover"
+        ):
+            st.markdown(f"**{instrucao}**")
+
+            if total == 0:
+                st.caption(texto_vazio)
+            else:
+                st.caption(
+                    f"{total} de {len(nomes)} "
+                    f"{'cliente selecionado' if total == 1 else 'clientes selecionados'}."
+                )
+
+            st.button(
+                "Limpar seleção",
+                icon=":material/filter_alt_off:",
+                key=f"{prefixo}_limpar",
+                on_click=limpar_selecao_clientes,
+                args=(chave_selecao, chave_busca),
+                disabled=total == 0
+            )
+
+            lista_longa = len(nomes) > LIMITE_LISTA_SIMPLES
+            busca = ""
+
+            if lista_longa:
+                busca = st.text_input(
+                    "Pesquisar cliente",
+                    placeholder="Digite parte do nome e pressione Enter",
+                    key=chave_busca
+                )
+
+            termo = normalizar_busca(busca.strip())
+            visiveis = [i for i in nomes if termo in normalizar_busca(nomes[i])]
+
+            with st.container(height=260 if lista_longa else "content"):
+                if not visiveis:
+                    st.caption("Nenhum cliente encontrado.")
+
+                for item_id in visiveis:
+                    chave_caixa = f"{prefixo}_cli_{item_id}"
+                    st.session_state[chave_caixa] = item_id in selecionados
+                    st.checkbox(
+                        escapar_markdown(nomes[item_id]),
+                        key=chave_caixa,
+                        on_change=alternar_cliente,
+                        args=(chave_selecao, item_id, chave_caixa)
+                    )
+
+        st.caption("Clique para escolher ou alterar os clientes.")
+
+    return list(selecionados)
+
+
 def filtros_financeiros(prefixo, feiras, com_categoria=False):
     """
     Exibe os filtros de período, cliente e (opcionalmente) categoria.
@@ -5115,128 +5235,6 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
 # MÓDULO FINANCEIRO
 # =====================================================
 
-# Seleção de clientes da Visão geral (lista de IDs).
-CHAVE_CLIENTES_VG = "fin_vg_clientes"
-
-# A partir desta quantidade de clientes, a lista ganha busca e rolagem.
-LIMITE_LISTA_SIMPLES_VG = 8
-
-
-def normalizar_busca(texto):
-    """Texto sem acentos e sem diferença entre maiúsculas e minúsculas."""
-    decomposto = unicodedata.normalize("NFKD", texto or "")
-    return "".join(
-        c for c in decomposto if not unicodedata.combining(c)
-    ).casefold()
-
-
-def escapar_markdown(texto):
-    """Mostra o nome exatamente como foi cadastrado nos rótulos."""
-    return re.sub(r"([\\`*_\[\]<>~$:])", r"\\\1", texto or "")
-
-
-def alternar_cliente_vg(item_id, chave_caixa):
-    """Inclui ou retira da seleção o cliente marcado ou desmarcado."""
-    selecionados = [
-        i for i in st.session_state.get(CHAVE_CLIENTES_VG, []) if i != item_id
-    ]
-
-    if st.session_state[chave_caixa]:
-        selecionados.append(item_id)
-
-    st.session_state[CHAVE_CLIENTES_VG] = selecionados
-
-
-def limpar_clientes_vg():
-    st.session_state[CHAVE_CLIENTES_VG] = []
-    st.session_state["fin_vg_busca"] = ""
-
-
-def seletor_clientes_visao_geral(feiras_ordenadas):
-    """
-    Seletor compacto de vários clientes: um botão que abre a lista com
-    caixas de seleção. Retorna a lista de IDs marcados.
-    """
-    nomes = {f["id"]: f.get("nome") or "" for f in feiras_ordenadas}
-
-    # Descarta da seleção clientes que deixaram de existir.
-    selecionados = [
-        i for i in st.session_state.get(CHAVE_CLIENTES_VG, []) if i in nomes
-    ]
-    st.session_state[CHAVE_CLIENTES_VG] = selecionados
-
-    total = len(selecionados)
-
-    if total == 0:
-        resumo = "todos incluídos"
-    elif total == 1:
-        resumo = "1 selecionado"
-    else:
-        resumo = f"{total} selecionados"
-
-    with st.container(gap="xxsmall"):
-        st.markdown(":small[Clientes]")
-
-        with st.popover(
-            f"Selecionar clientes · {resumo}",
-            icon=":material/checklist:",
-            width="stretch",
-            key="fin_vg_popover"
-        ):
-            st.markdown(
-                "**Marque ou desmarque os clientes que deseja incluir na visão "
-                "financeira.**"
-            )
-
-            if total == 0:
-                st.caption("Todos os clientes estão incluídos. Marque apenas se "
-                "quiser filtrar.")
-            else:
-                st.caption(
-                    f"{total} de {len(nomes)} "
-                    f"{'cliente selecionado' if total == 1 else 'clientes selecionados'}."
-                )
-
-            st.button(
-                "Limpar seleção",
-                icon=":material/filter_alt_off:",
-                key="fin_vg_limpar",
-                on_click=limpar_clientes_vg,
-                disabled=total == 0
-            )
-
-            lista_longa = len(nomes) > LIMITE_LISTA_SIMPLES_VG
-            busca = ""
-
-            if lista_longa:
-                busca = st.text_input(
-                    "Pesquisar cliente",
-                    placeholder="Digite parte do nome e pressione Enter",
-                    key="fin_vg_busca"
-                )
-
-            termo = normalizar_busca(busca.strip())
-            visiveis = [i for i in nomes if termo in normalizar_busca(nomes[i])]
-
-            with st.container(height=260 if lista_longa else "content"):
-                if not visiveis:
-                    st.caption("Nenhum cliente encontrado.")
-
-                for item_id in visiveis:
-                    chave_caixa = f"fin_vg_cli_{item_id}"
-                    st.session_state[chave_caixa] = item_id in selecionados
-                    st.checkbox(
-                        escapar_markdown(nomes[item_id]),
-                        key=chave_caixa,
-                        on_change=alternar_cliente_vg,
-                        args=(item_id, chave_caixa)
-                    )
-
-        st.caption("Clique para escolher ou alterar os clientes.")
-
-    return list(selecionados)
-
-
 def filtros_visao_geral(feiras):
     """
     Filtros de período e de clientes (seleção múltipla) da Visão geral.
@@ -5251,7 +5249,20 @@ def filtros_visao_geral(feiras):
     )
 
     with colunas[1]:
-        selecionados = seletor_clientes_visao_geral(feiras_ordenadas)
+        selecionados = seletor_clientes(
+            "fin_vg",
+            {f["id"]: f.get("nome") or "" for f in feiras_ordenadas},
+            rotulo="Clientes",
+            instrucao=(
+                "Marque ou desmarque os clientes que deseja incluir na visão "
+                "financeira."
+            ),
+            resumo_vazio="todos incluídos",
+            texto_vazio=(
+                "Todos os clientes estão incluídos. Marque apenas se quiser "
+                "filtrar."
+            )
+        )
 
     periodo = filtro_periodo("fin_vg", colunas[0], padrao="Todo o período")
 
@@ -5504,7 +5515,8 @@ def area_acertos(dados):
 
         for chave in [
             "acerto_data", "acerto_varios", "acerto_cliente",
-            "acerto_clientes", "acerto_valor", "acerto_referencia",
+            "acerto_clientes", "acerto_busca", "acerto_valor",
+            "acerto_referencia",
             "acerto_observacoes", "acerto_confirma_diferenca"
         ]:
             st.session_state.pop(chave, None)
@@ -5686,6 +5698,10 @@ def area_acertos(dados):
         conferencia = []
 
         if not varios:
+            # A seleção múltipla só vale com a caixa marcada.
+            st.session_state.pop("acerto_clientes", None)
+            st.session_state.pop("acerto_busca", None)
+
             cliente_id = st.selectbox(
                 "Cliente *",
                 options=ids_ordenados,
@@ -5723,12 +5739,16 @@ def area_acertos(dados):
             conferencia = [(cliente_id, valor_total)]
 
         else:
-            clientes_selecionados = st.multiselect(
-                "Clientes relacionados ao depósito *",
-                options=ids_ordenados,
-                format_func=rotulo_cliente,
-                placeholder="Selecione um ou mais clientes",
-                key="acerto_clientes"
+            clientes_selecionados = seletor_clientes(
+                "acerto",
+                {i: rotulo_cliente(i) for i in ids_ordenados},
+                rotulo="Clientes relacionados ao depósito *",
+                instrucao=(
+                    "Marque ou desmarque os clientes incluídos neste "
+                    "depósito."
+                ),
+                resumo_vazio="nenhum selecionado",
+                texto_vazio="Nenhum cliente marcado ainda."
             )
 
             valor_total = st.number_input(
