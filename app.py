@@ -5370,6 +5370,37 @@ def area_contas_receber(dados):
         st.info("Ainda não existem vendas pelo Mano Down.")
         return
 
+    def nome_cliente(feira_id):
+        cliente = dados["feiras_por_id"].get(feira_id, {})
+        return cliente.get("nome") or "Cliente não encontrado"
+
+    col_clientes, _ = st.columns(2)
+
+    with col_clientes:
+        selecionados = seletor_clientes(
+            "fin_cr",
+            {
+                i: nome_cliente(i)
+                for i in sorted(
+                    contas, key=lambda i: nome_cliente(i).casefold()
+                )
+            },
+            rotulo="Clientes",
+            instrucao=(
+                "Marque ou desmarque os clientes que deseja ver em contas "
+                "a receber."
+            ),
+            resumo_vazio="todos incluídos",
+            texto_vazio=(
+                "Todos os clientes estão incluídos. Marque apenas se quiser "
+                "filtrar."
+            )
+        )
+
+    # Os totais e a lista consideram somente os clientes marcados.
+    if selecionados:
+        contas = {i: contas[i] for i in selecionados}
+
     total_devido = sum(c["devido_c"] for c in contas.values()) / 100
     total_recebido = sum(c["recebido_c"] for c in contas.values()) / 100
 
@@ -5380,7 +5411,7 @@ def area_contas_receber(dados):
 
     st.divider()
 
-    col_situacao, col_busca = st.columns(2)
+    col_situacao, _ = st.columns(2)
 
     with col_situacao:
         filtro_situacao = st.selectbox(
@@ -5392,13 +5423,6 @@ def area_contas_receber(dados):
                 "QUITADO": "Quitados"
             }[valor],
             key="fin_cr_situacao"
-        )
-
-    with col_busca:
-        busca = st.text_input(
-            "Buscar cliente",
-            placeholder="Digite o nome do cliente...",
-            key="fin_cr_busca"
         )
 
     ordem = {"PENDENTE": 0, "A_MAIOR": 1, "QUITADO": 2}
@@ -5416,14 +5440,6 @@ def area_contas_receber(dados):
         lista = [c for c in lista if c["situacao"] == "PENDENTE"]
     elif filtro_situacao == "QUITADO":
         lista = [c for c in lista if c["situacao"] == "QUITADO"]
-
-    if busca.strip():
-        lista = [
-            c for c in lista
-            if busca.lower() in (
-                dados["feiras_por_id"].get(c["feira_id"], {}).get("nome") or ""
-            ).lower()
-        ]
 
     st.caption(f"{len(lista)} cliente(s) encontrado(s)")
 
