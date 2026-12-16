@@ -4154,6 +4154,33 @@ def carregar_dados_financeiros():
     }
 
 
+def diferencas_depositos(acertos, alocacoes):
+    """
+    Compara cada depósito com a soma dos valores dos clientes. Retorna, em
+    centavos, (depositado a mais, não pago).
+    """
+    por_acerto = {}
+
+    for alocacao in alocacoes:
+        por_acerto[alocacao["acerto_id"]] = (
+            por_acerto.get(alocacao["acerto_id"], 0)
+            + centavos(alocacao["valor_alocado"])
+        )
+
+    a_mais_c = 0
+    nao_pago_c = 0
+
+    for acerto in acertos:
+        sobra_c = (
+            centavos(acerto.get("valor_total_recebido"))
+            - por_acerto.get(acerto["id"], 0)
+        )
+        a_mais_c += max(sobra_c, 0)
+        nao_pago_c += max(-sobra_c, 0)
+
+    return a_mais_c, nao_pago_c
+
+
 def calcular_contas_receber(dados):
     """
     Valores devidos pelo Mano Down por cliente (acumulado, sem filtro de
@@ -4198,7 +4225,16 @@ def calcular_contas_receber(dados):
 
         item_conta = conta(alocacao["feira_id"])
         item_conta["recebido_c"] += centavos(alocacao["valor_alocado"])
+        sobra_c = 0
+
+        if acerto:
+            a_mais_c, nao_pago_c = diferencas_depositos(
+                [acerto], dados["alocacoes"]
+            )
+            sobra_c = a_mais_c - nao_pago_c
+
         item_conta["acertos"].append({
+            "diferenca": sobra_c / 100,
             "data": acerto.get("data_recebimento"),
             "valor": centavos(alocacao["valor_alocado"]) / 100,
             "referencia": acerto.get("referencia")
@@ -4238,8 +4274,8 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
     O saldo a receber do Mano Down é sempre o saldo atual (acumulado).
 
     feira_ids: lista de IDs de clientes; None ou lista vazia = todos.
-    Com clientes selecionados, ficam de fora as despesas sem cliente e os
-    depósitos não alocados.
+    Com clientes selecionados, ficam de fora as despesas sem cliente e as
+    diferenças de depósito.
     """
     selecionados = set(feira_ids) if feira_ids else None
     faturamento_c = 0
@@ -4289,23 +4325,22 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
             alocado_por_acerto_c.get(alocacao["acerto_id"], 0) + valor_c
         )
 
-    # Valor de depósitos ainda não associado a clientes (só sem filtro de cliente).
+    # Sem filtro de cliente, vale o dinheiro que realmente entrou: os valores
+    # dos clientes, mais o depositado a mais, menos o que não foi pago.
     nao_alocado_c = 0
+    nao_pago_c = 0
 
     if not selecionados:
-        for acerto in dados["acertos"]:
-            dia = data_para_date(acerto.get("data_recebimento"))
-
-            if not dentro_do_periodo(dia, inicio, fim):
-                continue
-
-            total_c = centavos(acerto.get("valor_total_recebido"))
-            alocado_c = sum(
-                centavos(a["valor_alocado"])
-                for a in dados["alocacoes"]
-                if a["acerto_id"] == acerto["id"]
-            )
-            nao_alocado_c += max(total_c - alocado_c, 0)
+        nao_alocado_c, nao_pago_c = diferencas_depositos(
+            [
+                acerto for acerto in dados["acertos"]
+                if dentro_do_periodo(
+                    data_para_date(acerto.get("data_recebimento")), inicio, fim
+                )
+            ],
+            dados["alocacoes"]
+        )
+        recebido_md_c += nao_alocado_c - nao_pago_c
 
     despesas_c = 0
 
@@ -4346,7 +4381,8 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
         "pendente_md": (devido_total_c - recebido_total_c) / 100,
         "despesas": despesas_c / 100,
         "resultado": (recebido_c - despesas_c) / 100,
-        "nao_alocado": nao_alocado_c / 100
+        "nao_alocado": nao_alocado_c / 100,
+        "nao_pago": nao_pago_c / 100
     }
 
 
@@ -4383,6 +4419,36 @@ def solicitar_registro_despesa():
         st.session_state["salvar_despesa_solicitada"] = True
 
 
+def conferir_diferenca_deposito(total_c, soma_c, chave):
+    """
+    Mostra o depósito diferente da soma dos clientes e pede confirmação. Os
+    valores dos clientes não mudam. Retorna True se confirmada.
+    """
+    a_mais = total_c > soma_c
+
+    col_clientes, col_deposito, col_diferenca = st.columns(3)
+    col_clientes.metric("Valor dos clientes", moeda(soma_c / 100))
+    col_deposito.metric("Valor depositado", moeda(total_c / 100))
+    col_diferenca.metric(
+        "Depositado a mais" if a_mais else "Não pago",
+        moeda(abs(total_c - soma_c) / 100)
+    )
+
+    if a_mais:
+        texto = (
+            "Confirmo que o depósito veio com valor a mais. A diferença fica "
+            "registrada sem ser atribuída a nenhum cliente."
+        )
+    else:
+        texto = (
+            "Confirmo que o depósito veio com valor a menos e que a diferença "
+            "não será paga depois. Os clientes ficam quitados pelos valores "
+            "reais."
+        )
+
+    return st.checkbox(texto, key=f"{chave}_{'mais' if a_mais else 'menos'}")
+
+
 def registrar_acerto(
     data_recebimento,
     valor_total,
@@ -4390,7 +4456,8 @@ def registrar_acerto(
     referencia,
     observacoes,
     tem_divergencia,
-    confirmou_divergencia
+    confirmou_divergencia,
+    confirmou_diferenca_deposito=False
 ):
     """
     Valida e grava um acerto do Mano Down e as alocações por cliente.
@@ -4419,12 +4486,14 @@ def registrar_acerto(
     total_c = centavos(valor_total)
     alocado_c = sum(centavos(v) for v in alocacoes.values())
 
-    if alocado_c != total_c:
+    nao_pago_c = max(alocado_c - total_c, 0)
+
+    if alocado_c != total_c and not confirmou_diferenca_deposito:
         return (
             "aviso",
-            "A soma dos valores dos clientes "
-            f"({moeda(alocado_c / 100)}) deve ser igual ao valor total "
-            f"recebido ({moeda(total_c / 100)}).",
+            f"O depósito ({moeda(total_c / 100)}) é diferente da soma dos "
+            f"clientes ({moeda(alocado_c / 100)}). Marque a confirmação da "
+            "diferença para continuar.",
             None
         )
 
@@ -4451,17 +4520,18 @@ def registrar_acerto(
             None
         )
 
+    campos = {
+        "data_recebimento": data_recebimento.isoformat(),
+        "valor_total_recebido": total_c / 100,
+        "referencia": (referencia or "").strip() or None,
+        "observacoes": (observacoes or "").strip() or None
+    }
+
+    if nao_pago_c:
+        campos["diferenca_nao_paga"] = nao_pago_c / 100
+
     try:
-        resposta = (
-            supabase.table("acertos_md")
-            .insert({
-                "data_recebimento": data_recebimento.isoformat(),
-                "valor_total_recebido": total_c / 100,
-                "referencia": (referencia or "").strip() or None,
-                "observacoes": (observacoes or "").strip() or None
-            })
-            .execute()
-        )
+        resposta = supabase.table("acertos_md").insert(campos).execute()
 
         acerto_id = resposta.data[0]["id"]
 
@@ -4741,7 +4811,8 @@ def editar_acerto(
     valor_total,
     alocacoes,
     referencia,
-    observacoes
+    observacoes,
+    confirmou_diferenca_deposito=False
 ):
     """
     Edita um acerto e suas alocações. Se algo falhar no meio do caminho,
@@ -4768,12 +4839,14 @@ def editar_acerto(
     total_c = centavos(valor_total)
     alocado_c = sum(centavos(v) for v in alocacoes.values())
 
-    if alocado_c != total_c:
+    nao_pago_c = max(alocado_c - total_c, 0)
+
+    if alocado_c != total_c and not confirmou_diferenca_deposito:
         return (
             "aviso",
-            "A soma dos valores dos clientes "
-            f"({moeda(alocado_c / 100)}) deve ser igual ao valor total "
-            f"recebido ({moeda(total_c / 100)}).",
+            f"O depósito ({moeda(total_c / 100)}) é diferente da soma dos "
+            f"clientes ({moeda(alocado_c / 100)}). Marque a confirmação da "
+            "diferença para continuar.",
             None
         )
 
@@ -4824,6 +4897,12 @@ def editar_acerto(
             "observacoes"
         )
     }
+
+    if nao_pago_c or "diferenca_nao_paga" in original:
+        campos_novos["diferenca_nao_paga"] = nao_pago_c / 100
+
+    if "diferenca_nao_paga" in original:
+        campos_originais["diferenca_nao_paga"] = original["diferenca_nao_paga"]
 
     try:
         aplicar_estado_acerto(acerto_id, campos_novos, alocacoes)
@@ -5312,7 +5391,7 @@ def area_visao_geral(dados):
     col1.metric("Valores recebidos", moeda(resumo["recebido"]))
     col1.caption(
         f"Vendas diretas {moeda(resumo['recebido_diretas'])} + "
-        f"acertos do Mano Down {moeda(resumo['recebido_md'])}."
+        f"Mano Down {moeda(resumo['recebido_md'])}."
     )
 
     col2.metric(
@@ -5322,7 +5401,7 @@ def area_visao_geral(dados):
     col2.caption(
         "Saldo atual, sem filtro de período: "
         f"devido {moeda(resumo['devido_md'])} − "
-        f"recebido {moeda(resumo['recebido_md_total'])}."
+        f"acertado {moeda(resumo['recebido_md_total'])}."
     )
 
     col3.metric("Total de despesas", moeda(resumo["despesas"]))
@@ -5343,9 +5422,15 @@ def area_visao_geral(dados):
 
     if resumo["nao_alocado"] > 0:
         st.info(
-            f"{moeda(resumo['nao_alocado'])} em depósitos do Mano Down "
-            "ainda não estão associados a clientes e, por isso, não reduzem "
-            "o saldo a receber."
+            f"{moeda(resumo['nao_alocado'])} depositados a mais pelo Mano "
+            "Down. Entram em Valores recebidos, sem ser atribuídos a nenhum "
+            "cliente."
+        )
+
+    if resumo["nao_pago"] > 0:
+        st.info(
+            f"{moeda(resumo['nao_pago'])} não foram pagos pelo Mano Down e "
+            "estão registrados nos acertos. Não contam em Valores recebidos."
         )
 
     with st.expander("Como os valores são calculados"):
@@ -5355,8 +5440,11 @@ def area_visao_geral(dados):
             "- **Faturamento Mano Down e direto:** o faturamento bruto "
             "separado por canal de venda; os dois somados dão o bruto.\n"
             "- **Valores recebidos:** vendas diretas (recebidas na hora) mais "
-            "os acertos do Mano Down. O acerto não é uma nova venda e não "
+            "os depósitos do Mano Down. O acerto não é uma nova venda e não "
             "aumenta o faturamento.\n"
+            "- **Diferenças de depósito:** valores a mais ou não pagos não "
+            "alteram os clientes. Com clientes selecionados, os recebimentos "
+            "consideram os valores de cada cliente.\n"
             "- **A receber do Mano Down:** soma dos valores-base das vendas "
             "pelo Mano Down, menos o que já foi acertado.\n"
             "- **Resultado financeiro:** valores recebidos menos despesas."
@@ -5408,6 +5496,17 @@ def area_contas_receber(dados):
     col1.metric("Total devido", moeda(total_devido))
     col2.metric("Já recebido", moeda(total_recebido))
     col3.metric("Saldo pendente", moeda(total_devido - total_recebido))
+
+    a_mais_c, nao_pago_c = diferencas_depositos(
+        dados["acertos"], dados["alocacoes"]
+    )
+
+    if a_mais_c or nao_pago_c:
+        st.caption(
+            "Diferenças registradas em todos os depósitos (não alteram os "
+            f"clientes): a mais {moeda(a_mais_c / 100)} · não pago "
+            f"{moeda(nao_pago_c / 100)}."
+        )
 
     st.divider()
 
@@ -5503,9 +5602,15 @@ def area_contas_receber(dados):
                             if acerto["referencia"]
                             else ""
                         )
+                        diferenca = (
+                            " • depósito com diferença de "
+                            f"{moeda(acerto['diferenca'])}"
+                            if acerto["diferenca"]
+                            else ""
+                        )
                         st.write(
                             f"{formatar_data_curta(acerto['data'])} • "
-                            f"{moeda(acerto['valor'])}{referencia}"
+                            f"{moeda(acerto['valor'])}{referencia}{diferenca}"
                         )
                 else:
                     st.caption("Nenhum acerto registrado para este cliente.")
@@ -5546,7 +5651,8 @@ def area_acertos(dados):
             "acerto_data", "acerto_varios", "acerto_cliente",
             "acerto_clientes", "acerto_busca", "acerto_valor",
             "acerto_referencia",
-            "acerto_observacoes", "acerto_confirma_diferenca"
+            "acerto_observacoes", "acerto_confirma_diferenca",
+            "acerto_confirma_deposito_mais", "acerto_confirma_deposito_menos"
         ]:
             st.session_state.pop(chave, None)
 
@@ -5671,10 +5777,15 @@ def area_acertos(dados):
                         + moeda(alocacao["valor_alocado"])
                     )
 
-                if total_c > alocado_c:
+                if total_c != alocado_c:
+                    tipo = (
+                        "Depositado a mais" if total_c > alocado_c
+                        else "Não pago"
+                    )
                     st.caption(
-                        f"{moeda((total_c - alocado_c) / 100)} deste depósito "
-                        "não está associado a nenhum cliente."
+                        f"**{tipo}: {moeda(abs(total_c - alocado_c) / 100)}** "
+                        f"(valor dos clientes {moeda(alocado_c / 100)}, "
+                        f"valor depositado {moeda(total_c / 100)})."
                     )
 
                 if acerto.get("observacoes"):
@@ -5719,12 +5830,13 @@ def area_acertos(dados):
         )
 
         varios = st.checkbox(
-            "Este depósito cobre mais de um cliente",
+            "Este depósito cobre mais de um cliente ou veio com diferença",
             key="acerto_varios"
         )
 
         alocacoes = {}
         conferencia = []
+        confirmou_diferenca_deposito = False
 
         if not varios:
             # A seleção múltipla só vale com a caixa marcada.
@@ -5813,11 +5925,18 @@ def area_acertos(dados):
                 )
                 total_c = centavos(valor_total) if valor_total else 0
 
-                st.caption(
-                    f"Soma dos clientes: {moeda(soma_c / 100)} | "
-                    f"Diferença para o total recebido: "
-                    f"{moeda((total_c - soma_c) / 100)}"
-                )
+                preenchidos = all(v for v in alocacoes.values())
+
+                if preenchidos and total_c and total_c != soma_c:
+                    confirmou_diferenca_deposito = conferir_diferenca_deposito(
+                        total_c, soma_c, "acerto_confirma_deposito"
+                    )
+                else:
+                    st.caption(
+                        f"Soma dos clientes: {moeda(soma_c / 100)} | "
+                        f"Diferença para o total recebido: "
+                        f"{moeda((total_c - soma_c) / 100)}"
+                    )
 
         divergencias = []
 
@@ -5900,7 +6019,8 @@ def area_acertos(dados):
                         referencia=referencia,
                         observacoes=observacoes,
                         tem_divergencia=bool(divergencias),
-                        confirmou_divergencia=confirmou_divergencia
+                        confirmou_divergencia=confirmou_divergencia,
+                        confirmou_diferenca_deposito=confirmou_diferenca_deposito
                     )
             finally:
                 st.session_state.pop("trava_salvar_acerto", None)
@@ -6015,8 +6135,12 @@ def area_acertos(dados):
         }
 
         alocacoes_editadas = {}
+        confirmou_diferenca_deposito = False
+        tem_diferenca = bool(alocacoes_atuais) and centavos(
+            acerto.get("valor_total_recebido")
+        ) != sum(centavos(a["valor_alocado"]) for a in alocacoes_atuais)
 
-        if len(clientes_editados) == 1:
+        if len(clientes_editados) == 1 and not tem_diferenca:
             alocacoes_editadas = {clientes_editados[0]: valor_total_editado}
             st.caption(
                 "Com um único cliente, o valor dele é o próprio valor "
@@ -6042,12 +6166,19 @@ def area_acertos(dados):
                     for v in alocacoes_editadas.values()
                     if v is not None
                 )
+                total_c = centavos(valor_total_editado)
+                preenchidos = all(v for v in alocacoes_editadas.values())
 
-                st.caption(
-                    f"Soma dos clientes: {moeda(soma_c / 100)} | "
-                    f"Diferença para o total recebido: "
-                    f"{moeda((centavos(valor_total_editado) - soma_c) / 100)}"
-                )
+                if preenchidos and total_c and total_c != soma_c:
+                    confirmou_diferenca_deposito = conferir_diferenca_deposito(
+                        total_c, soma_c, f"editar_acerto_confirma_{chave}"
+                    )
+                else:
+                    st.caption(
+                        f"Soma dos clientes: {moeda(soma_c / 100)} | "
+                        f"Diferença para o total recebido: "
+                        f"{moeda((total_c - soma_c) / 100)}"
+                    )
 
         referencia_editada = st.text_input(
             "Referência",
@@ -6092,7 +6223,8 @@ def area_acertos(dados):
                         valor_total=valor_total_editado,
                         alocacoes=alocacoes_editadas,
                         referencia=referencia_editada,
-                        observacoes=observacoes_editadas
+                        observacoes=observacoes_editadas,
+                        confirmou_diferenca_deposito=confirmou_diferenca_deposito
                     )
             finally:
                 st.session_state.pop("trava_editar_acerto", None)
@@ -6926,7 +7058,7 @@ def tela_inicio():
         with cartao():
             st.caption("Recebido do Mano Down")
             st.subheader(moeda(resumo["recebido_md"]))
-            st.caption("Acertos alocados no período")
+            st.caption("Acertos do período")
     with col_pendente:
         with cartao():
             st.caption("Valor praticado no Mano Down")
@@ -7882,6 +8014,13 @@ def _relatorio_resumir(dados, filtrados, cliente_id=None, produto_id=None):
         _relatorio_valor(a.get("valor_alocado"))
         for a in filtrados["alocacoes"]
     )
+
+    if not cliente_id:
+        a_mais_c, nao_pago_c = diferencas_depositos(
+            filtrados["acertos"], filtrados["alocacoes"]
+        )
+        recebido_md += (a_mais_c - nao_pago_c) / 100
+
     recebido = recebido_direto + recebido_md
 
     # Saldo a receber é posição atual acumulada, não apenas o período filtrado.
@@ -8042,7 +8181,7 @@ def _relatorio_auditoria(
             restante = total - alocado_por_acerto.get(acerto["id"], 0.0)
             if restante > 0.009:
                 alertas.append({
-                    "Verificação": "Recebimento ainda não totalmente alocado",
+                    "Verificação": "Depósito maior que a soma dos clientes",
                     "Registro": acerto.get("referencia") or "Acerto sem referência",
                     "Detalhe": formatar_moeda(restante)
                 })
