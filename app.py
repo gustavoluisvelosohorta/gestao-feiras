@@ -5168,7 +5168,7 @@ def seletor_clientes_visao_geral(feiras_ordenadas):
     total = len(selecionados)
 
     if total == 0:
-        resumo = "todos"
+        resumo = "todos incluídos"
     elif total == 1:
         resumo = "1 selecionado"
     else:
@@ -5189,7 +5189,8 @@ def seletor_clientes_visao_geral(feiras_ordenadas):
             )
 
             if total == 0:
-                st.caption("Nenhum marcado: a visão mostra todos os clientes.")
+                st.caption("Todos os clientes estão incluídos. Marque apenas se "
+                "quiser filtrar.")
             else:
                 st.caption(
                     f"{total} de {len(nomes)} "
