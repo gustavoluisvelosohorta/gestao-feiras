@@ -374,8 +374,16 @@ def _aumentar_limite_fichas(chave, total):
     st.session_state[chave_limite] = min(total, atual + LIMITE_FICHAS_LISTA)
 
 
+def _diminuir_limite_fichas(chave):
+    st.session_state[f"{chave}_limite_fichas"] = LIMITE_FICHAS_LISTA
+
+
 def botao_mostrar_mais(total, chave):
-    """Botão para revelar mais fichas sem mudar busca, filtro ou ordem."""
+    """Botões para revelar mais fichas ou voltar ao limite inicial.
+
+    Só muda quantas fichas são desenhadas; busca, filtro, ordem,
+    contagem e totais da tela continuam exatamente como estavam.
+    """
     if total <= LIMITE_FICHAS_LISTA:
         return
     limite = int(
@@ -384,14 +392,49 @@ def botao_mostrar_mais(total, chave):
     )
     mostradas = min(total, limite)
     st.caption(f"Mostrando {mostradas} de {total} fichas.")
-    if mostradas < total:
-        st.button(
-            "Mostrar mais",
-            icon=":material/expand_more:",
-            key=f"{chave}_mostrar_mais",
-            on_click=_aumentar_limite_fichas,
-            args=(chave, total),
+    botoes = []
+    if mostradas > LIMITE_FICHAS_LISTA:
+        botoes.append(
+            (
+                "Mostrar menos",
+                ":material/expand_less:",
+                f"{chave}_mostrar_menos",
+                _diminuir_limite_fichas,
+                (chave,),
+            )
         )
+    if mostradas < total:
+        botoes.append(
+            (
+                "Mostrar mais",
+                ":material/expand_more:",
+                f"{chave}_mostrar_mais",
+                _aumentar_limite_fichas,
+                (chave, total),
+            )
+        )
+    if len(botoes) == 1:
+        rotulo, icone, chave_botao, ao_clicar, argumentos = botoes[0]
+        st.button(
+            rotulo,
+            icon=icone,
+            key=chave_botao,
+            on_click=ao_clicar,
+            args=argumentos,
+        )
+        return
+    for coluna, (rotulo, icone, chave_botao, ao_clicar, argumentos) in zip(
+        st.columns(len(botoes)), botoes
+    ):
+        with coluna:
+            st.button(
+                rotulo,
+                icon=icone,
+                key=chave_botao,
+                on_click=ao_clicar,
+                args=argumentos,
+                width="stretch",
+            )
 
 def cancelar_formulario(chave_flag=None, chaves=(), prefixos=(), valores=None):
     """Cancela um formulário sem gravar.
