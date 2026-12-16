@@ -243,7 +243,7 @@ def limpar_valores_filtro(valores):
 
 
 def botao_limpar_filtros(chave, valores):
-    """Botão padrão para desfazer busca e filtros da tela atual."""
+    """Botão padrão para desfazer os vários filtros da tela atual."""
     st.button(
         "Limpar filtros",
         icon=":material/filter_alt_off:",
@@ -253,14 +253,26 @@ def botao_limpar_filtros(chave, valores):
     )
 
 
+def botao_limpar_busca(chave, chave_busca):
+    """Botão das telas em que o único critério é o texto de busca."""
+    st.button(
+        "Limpar busca",
+        icon=":material/search_off:",
+        key=chave,
+        on_click=limpar_valores_filtro,
+        args=({chave_busca: ""},),
+    )
+
+
 def campo_busca(rotulo, chave, placeholder, mostrar_limpar=True):
     """
     Campo de busca padrão das listas.
 
     A comparação sem acento é feita por busca_corresponde(). Quando
     mostrar_limpar está ativo, um botão ao lado limpa só esta busca;
-    nas listas com barra de filtros, o botão "Limpar filtros" cumpre
-    esse papel para a tela inteira.
+    nas listas com vários critérios, o botão "Limpar filtros" cumpre
+    esse papel para a tela inteira. Nas listas só com busca, o botão
+    correspondente é "Limpar busca".
     """
     if not mostrar_limpar:
         return st.text_input(
@@ -281,7 +293,7 @@ def campo_busca(rotulo, chave, placeholder, mostrar_limpar=True):
     with col_limpar:
         st.button(
             "Limpar",
-            icon=":material/filter_alt_off:",
+            icon=":material/search_off:",
             key=f"{chave}_limpar",
             on_click=limpar_valores_filtro,
             args=({chave: ""},),
@@ -1316,9 +1328,9 @@ def modulo_feiras():
                 placeholder="Digite o nome ou local...",
                 mostrar_limpar=False,
             )
-            botao_limpar_filtros(
-                "clientes_limpar_filtros",
-                {"clientes_busca": ""},
+            botao_limpar_busca(
+                "clientes_limpar_busca",
+                "clientes_busca",
             )
 
             feiras_filtradas = [
@@ -1342,7 +1354,7 @@ def modulo_feiras():
                     "clientes_vazio_limpar",
                     limpar_valores_filtro,
                     ({"clientes_busca": ""},),
-                    icone=":material/filter_alt_off:",
+                    icone=":material/search_off:",
                 )
 
             for feira in fichas_visiveis(
@@ -1774,9 +1786,9 @@ def modulo_produtos():
                 placeholder="Digite o nome, código ou descrição...",
                 mostrar_limpar=False,
             )
-            botao_limpar_filtros(
-                "produtos_limpar_filtros",
-                {"produtos_busca": ""},
+            botao_limpar_busca(
+                "produtos_limpar_busca",
+                "produtos_busca",
             )
 
             produtos_filtrados = [
@@ -1800,7 +1812,7 @@ def modulo_produtos():
                     "produtos_vazio_limpar",
                     limpar_valores_filtro,
                     ({"produtos_busca": ""},),
-                    icone=":material/filter_alt_off:",
+                    icone=":material/search_off:",
                 )
 
             for produto in fichas_visiveis(
@@ -2796,17 +2808,16 @@ def modulo_estoque():
 
             st.subheader("Estoque central")
 
-            with barra_filtros():
-                busca = campo_busca(
-                    "Buscar produto",
-                    chave="estoque_central_busca",
-                    placeholder="Digite o nome ou código do produto...",
-                    mostrar_limpar=False,
-                )
-                botao_limpar_filtros(
-                    "estoque_central_limpar_filtros",
-                    {"estoque_central_busca": ""},
-                )
+            busca = campo_busca(
+                "Buscar produto",
+                chave="estoque_central_busca",
+                placeholder="Digite o nome ou código do produto...",
+                mostrar_limpar=False,
+            )
+            botao_limpar_busca(
+                "estoque_central_limpar_busca",
+                "estoque_central_busca",
+            )
 
             produtos_filtrados = [
                 p for p in produtos
@@ -2839,7 +2850,7 @@ def modulo_estoque():
                         "estoque_central_vazio_limpar",
                         limpar_valores_filtro,
                         ({"estoque_central_busca": ""},),
-                        icone=":material/filter_alt_off:",
+                        icone=":material/search_off:",
                     )
             else:
                 for produto in fichas_visiveis(
@@ -2983,7 +2994,7 @@ def modulo_estoque():
                                 "estoque_cliente_vazio_limpar",
                                 limpar_valores_filtro,
                                 ({"estoque_cliente_busca": ""},),
-                                icone=":material/filter_alt_off:",
+                                icone=":material/search_off:",
                             )
                         else:
                             estado_vazio(
