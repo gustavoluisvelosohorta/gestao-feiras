@@ -5298,37 +5298,48 @@ def area_visao_geral(dados):
         "(inclui o acréscimo do Mano Down)."
     )
 
-    col2.metric("Valores recebidos", moeda(resumo["recebido"]))
+    col2.metric("Faturamento Mano Down", moeda(resumo["md_praticado"]))
     col2.caption(
+        "Total das vendas pelo Mano Down, pelo preço praticado "
+        "(não é o valor a receber)."
+    )
+
+    col3.metric("Faturamento direto", moeda(resumo["recebido_diretas"]))
+    col3.caption("Total das vendas diretas.")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Valores recebidos", moeda(resumo["recebido"]))
+    col1.caption(
         f"Vendas diretas {moeda(resumo['recebido_diretas'])} + "
         f"acertos do Mano Down {moeda(resumo['recebido_md'])}."
     )
 
-    col3.metric(
+    col2.metric(
         "A receber do Mano Down",
         moeda(resumo["pendente_md"])
     )
-    col3.caption(
+    col2.caption(
         "Saldo atual, sem filtro de período: "
         f"devido {moeda(resumo['devido_md'])} − "
         f"recebido {moeda(resumo['recebido_md_total'])}."
     )
 
-    col4, col5, _ = st.columns(3)
-
-    col4.metric("Total de despesas", moeda(resumo["despesas"]))
+    col3.metric("Total de despesas", moeda(resumo["despesas"]))
 
     if feira_ids:
-        col4.caption(
+        col3.caption(
             "Somente dos clientes selecionados; despesas sem cliente "
             "vinculado ficam de fora."
         )
 
-    col5.metric(
+    col1, _, _ = st.columns(3)
+
+    col1.metric(
         "Resultado financeiro",
         moeda(resumo["resultado"])
     )
-    col5.caption("Valores recebidos menos despesas.")
+    col1.caption("Valores recebidos menos despesas.")
 
     if resumo["nao_alocado"] > 0:
         st.info(
@@ -5341,6 +5352,8 @@ def area_visao_geral(dados):
         st.markdown(
             "- **Faturamento bruto:** vendas ativas, pelos preços praticados "
             "nos itens. Vendas canceladas ficam de fora.\n"
+            "- **Faturamento Mano Down e direto:** o faturamento bruto "
+            "separado por canal de venda; os dois somados dão o bruto.\n"
             "- **Valores recebidos:** vendas diretas (recebidas na hora) mais "
             "os acertos do Mano Down. O acerto não é uma nova venda e não "
             "aumenta o faturamento.\n"
