@@ -57,9 +57,9 @@ def buscar_todos_paginado(criar_consulta, tamanho_pagina=1000):
         inicio += tamanho_pagina
     return registros
 
-def buscar_feiras():
+def buscar_clientes():
     return buscar_todos_paginado(lambda: (
-        supabase.table("feiras").select("*").order("data_inicio", desc=True)
+        supabase.table("clientes").select("*").order("data_inicio", desc=True)
     ))
 
 
@@ -1003,7 +1003,7 @@ def duplicar_cliente(origem_id, copiar_associacoes):
 
     try:
         origem = (
-            supabase.table("feiras")
+            supabase.table("clientes")
             .select("*")
             .eq("id", origem_id)
             .execute()
@@ -1019,13 +1019,13 @@ def duplicar_cliente(origem_id, copiar_associacoes):
             )
 
         origem = origem[0]
-        nomes = [f.get("nome") or "" for f in buscar_feiras()]
+        nomes = [f.get("nome") or "" for f in buscar_clientes()]
 
         associacoes = []
 
         if copiar_associacoes:
             associacoes = buscar_todos_paginado(lambda: (
-                supabase.table("produtos_feira").select("*").eq("feira_id", origem_id)
+                supabase.table("produtos_cliente").select("*").eq("cliente_id", origem_id)
             ))
 
     except Exception as erro:
@@ -1041,7 +1041,7 @@ def duplicar_cliente(origem_id, copiar_associacoes):
 
     try:
         resposta = (
-            supabase.table("feiras")
+            supabase.table("clientes")
             .insert({
                 "nome": nome_novo,
                 "local": origem.get("local"),
@@ -1056,10 +1056,10 @@ def duplicar_cliente(origem_id, copiar_associacoes):
 
         if associacoes:
             (
-                supabase.table("produtos_feira")
+                supabase.table("produtos_cliente")
                 .insert([
                     {
-                        "feira_id": novo_id,
+                        "cliente_id": novo_id,
                         "produto_id": a["produto_id"],
                         "valor_base_unitario": a["valor_base_unitario"],
                         "percentual_acrescimo": a.get("percentual_acrescimo"),
@@ -1076,8 +1076,8 @@ def duplicar_cliente(origem_id, copiar_associacoes):
         if novo_id is not None:
             # Rollback: remove as associações e o cliente recém-criados.
             try:
-                excluir_registro("produtos_feira", "feira_id", novo_id)
-                excluir_registro("feiras", "id", novo_id)
+                excluir_registro("produtos_cliente", "cliente_id", novo_id)
+                excluir_registro("clientes", "id", novo_id)
             except Exception:
                 return (
                     "erro",
@@ -1121,29 +1121,20 @@ def duplicar_cliente(origem_id, copiar_associacoes):
 # MÓDULO CLIENTES
 # =====================================================
 
-def modulo_feiras():
+def modulo_clientes():
 
-    secoes_antigas = {
-        "Lista de feiras": "Lista de clientes",
-        "Nova feira": "Novo cliente",
-        "Editar feira": "Editar cliente"
-    }
 
-    secao_atual = st.session_state.get("secao_feiras")
-    if secao_atual in secoes_antigas:
-        st.session_state["secao_feiras"] = secoes_antigas[secao_atual]
-
-    if st.session_state.get("limpar_nova_feira", False):
+    if st.session_state.get("limpar_nova_cliente", False):
         for chave in [
             "nova_nome", "nova_local", "nova_inicio",
             "nova_fim", "nova_informar_fim", "nova_observacoes"
         ]:
             st.session_state.pop(chave, None)
-        st.session_state.limpar_nova_feira = False
+        st.session_state.limpar_nova_cliente = False
 
-    if st.session_state.get("ir_lista_feiras", False):
-        st.session_state["secao_feiras"] = "Lista de clientes"
-        st.session_state.ir_lista_feiras = False
+    if st.session_state.get("ir_lista_clientes", False):
+        st.session_state["secao_clientes"] = "Lista de clientes"
+        st.session_state.ir_lista_clientes = False
 
     pedido_duplicacao = st.session_state.pop(
         "duplicacao_cliente_solicitada", None
@@ -1160,7 +1151,7 @@ def modulo_feiras():
             st.session_state.pop("trava_duplicar_cliente", None)
 
         if nivel == "ok":
-            st.session_state.mensagem_feiras = texto
+            st.session_state.mensagem_clientes = texto
             st.session_state.abrir_edicao_cliente = novo_id
         else:
             st.session_state.aviso_duplicacao_cliente = (
@@ -1172,10 +1163,10 @@ def modulo_feiras():
     novo_cliente_id = st.session_state.pop("abrir_edicao_cliente", None)
 
     if novo_cliente_id:
-        st.session_state["secao_feiras"] = "Editar cliente"
+        st.session_state["secao_clientes"] = "Editar cliente"
         st.session_state["editar_cliente_id"] = novo_cliente_id
 
-    mensagem = st.session_state.pop("mensagem_feiras", None)
+    mensagem = st.session_state.pop("mensagem_clientes", None)
 
     st.title("Clientes")
     st.caption(
@@ -1187,21 +1178,21 @@ def modulo_feiras():
         st.success(mensagem)
 
     try:
-        feiras = buscar_feiras()
+        clientes = buscar_clientes()
     except Exception as erro:
         st.error(f"Não foi possível carregar os clientes: {erro}")
         return
 
     hoje = date.today()
-    total_feiras = len(feiras)
-    feiras_futuras = sum(
-        1 for feira in feiras
-        if date.fromisoformat(feira["data_inicio"]) >= hoje
+    total_clientes = len(clientes)
+    clientes_futuras = sum(
+        1 for cliente in clientes
+        if date.fromisoformat(cliente["data_inicio"]) >= hoje
     )
 
     col1, col2 = st.columns(2)
-    col1.metric("Total de clientes cadastrados", total_feiras)
-    col2.metric("Clientes com início futuro", feiras_futuras)
+    col1.metric("Total de clientes cadastrados", total_clientes)
+    col2.metric("Clientes com início futuro", clientes_futuras)
 
     st.divider()
 
@@ -1209,7 +1200,7 @@ def modulo_feiras():
         "Área de trabalho",
         ["Lista de clientes", "Novo cliente", "Editar cliente", "Duplicar cliente"],
         horizontal=True,
-        key="secao_feiras",
+        key="secao_clientes",
         label_visibility="collapsed"
     )
 
@@ -1272,10 +1263,10 @@ def modulo_feiras():
             "Salvar cliente",
             on_click_cancelar=cancelar_formulario,
             args_cancelar=(
-                "ir_lista_feiras",
+                "ir_lista_clientes",
                 (),
                 (),
-                {"limpar_nova_feira": True},
+                {"limpar_nova_cliente": True},
             ),
         )
 
@@ -1299,12 +1290,12 @@ def modulo_feiras():
                 }
 
                 try:
-                    supabase.table("feiras").insert(dados).execute()
-                    st.session_state.mensagem_feiras = (
+                    supabase.table("clientes").insert(dados).execute()
+                    st.session_state.mensagem_clientes = (
                         "Cliente cadastrado com sucesso!"
                     )
-                    st.session_state.limpar_nova_feira = True
-                    st.session_state.ir_lista_feiras = True
+                    st.session_state.limpar_nova_cliente = True
+                    st.session_state.ir_lista_clientes = True
                     st.rerun()
                 except Exception as erro:
                     st.error(f"Erro ao cadastrar o cliente: {erro}")
@@ -1312,13 +1303,13 @@ def modulo_feiras():
     elif secao == "Lista de clientes":
         st.subheader("Clientes cadastrados")
 
-        if not feiras:
+        if not clientes:
             estado_vazio(
                 "Nenhum cliente cadastrado até o momento.",
                 "Cadastrar cliente",
                 "clientes_vazio_cadastrar",
                 navegar_estado,
-                ({"secao_feiras": "Novo cliente"},),
+                ({"secao_clientes": "Novo cliente"},),
                 icone=":material/person_add:",
             )
         else:
@@ -1333,21 +1324,21 @@ def modulo_feiras():
                 "clientes_busca",
             )
 
-            feiras_filtradas = [
-                feira for feira in feiras
+            clientes_filtradas = [
+                cliente for cliente in clientes
                 if busca_corresponde(
                     busca,
-                    feira.get("nome"),
-                    feira.get("local"),
-                    feira.get("observacoes"),
+                    cliente.get("nome"),
+                    cliente.get("local"),
+                    cliente.get("observacoes"),
                 )
             ]
 
             st.caption(contagem_resultados(
-                len(feiras_filtradas), "cliente", "clientes"
+                len(clientes_filtradas), "cliente", "clientes"
             ))
 
-            if not feiras_filtradas:
+            if not clientes_filtradas:
                 estado_vazio(
                     f"Nenhum resultado para “{busca}”.",
                     "Limpar busca",
@@ -1357,75 +1348,75 @@ def modulo_feiras():
                     icone=":material/search_off:",
                 )
 
-            for feira in fichas_visiveis(
-                feiras_filtradas,
+            for cliente in fichas_visiveis(
+                clientes_filtradas,
                 "clientes_lista",
-                (busca, tuple(f["id"] for f in feiras_filtradas)),
+                (busca, tuple(f["id"] for f in clientes_filtradas)),
             ):
                 with cartao():
                     col_nome, col_menu = st.columns([8, 1])
-                    col_nome.markdown(f"**{feira['nome']}**")
+                    col_nome.markdown(f"**{cliente['nome']}**")
                     with col_menu:
-                        menu_acoes(f"cliente_{feira['id']}", [
+                        menu_acoes(f"cliente_{cliente['id']}", [
                             ("Editar", ":material/edit:", {
-                                "secao_feiras": "Editar cliente",
-                                "editar_cliente_id": feira["id"]
+                                "secao_clientes": "Editar cliente",
+                                "editar_cliente_id": cliente["id"]
                             }),
                             ("Duplicar", ":material/content_copy:", {
-                                "secao_feiras": "Duplicar cliente",
-                                "duplicar_cliente_id": feira["id"]
+                                "secao_clientes": "Duplicar cliente",
+                                "duplicar_cliente_id": cliente["id"]
                             })
                         ])
                     col_local, col_inicio, col_fim = st.columns(3)
 
                     col_local.caption("Local")
-                    col_local.write(feira.get("local") or "Não informado")
+                    col_local.write(cliente.get("local") or "Não informado")
 
                     col_inicio.caption("Início")
-                    col_inicio.write(formatar_data(feira["data_inicio"]))
+                    col_inicio.write(formatar_data(cliente["data_inicio"]))
 
                     col_fim.caption("Término")
-                    col_fim.write(formatar_data(feira.get("data_fim")))
+                    col_fim.write(formatar_data(cliente.get("data_fim")))
 
-                    if feira.get("observacoes"):
-                        st.caption(feira["observacoes"])
+                    if cliente.get("observacoes"):
+                        st.caption(cliente["observacoes"])
 
-            botao_mostrar_mais(len(feiras_filtradas), "clientes_lista")
+            botao_mostrar_mais(len(clientes_filtradas), "clientes_lista")
 
     elif secao == "Editar cliente":
         st.subheader("Editar informações do cliente")
 
-        if not feiras:
+        if not clientes:
             st.info("Cadastre um cliente para habilitar a edição.")
         else:
-            feira_por_id = {feira["id"]: feira for feira in feiras}
+            cliente_por_id = {cliente["id"]: cliente for cliente in clientes}
 
-            if st.session_state.get("editar_cliente_id") not in feira_por_id:
+            if st.session_state.get("editar_cliente_id") not in cliente_por_id:
                 st.session_state.pop("editar_cliente_id", None)
 
-            feira_id = seletor_cliente(
-                feiras,
+            cliente_id = seletor_cliente(
+                clientes,
                 rotulo="Cliente *",
                 chave="editar_cliente_id",
                 modo="edicao",
             )
 
-            if feira_id is None:
+            if cliente_id is None:
                 st.info("Selecione o cliente que deseja editar.")
                 return
 
-            feira = feira_por_id[feira_id]
-            chave = str(feira_id)
+            cliente = cliente_por_id[cliente_id]
+            chave = str(cliente_id)
 
             nome_editado = st.text_input(
                 "Nome do cliente *",
-                value=feira["nome"],
+                value=cliente["nome"],
                 key=f"editar_nome_{chave}"
             )
 
             local_editado = st.text_input(
                 "Local (opcional)",
-                value=feira.get("local") or "",
+                value=cliente.get("local") or "",
                 placeholder="Ex.: Rua, número, bairro e cidade",
                 key=f"editar_local_{chave}"
             )
@@ -1435,7 +1426,7 @@ def modulo_feiras():
             with col_inicio:
                 inicio_editado = st.date_input(
                     "Data de início *",
-                    value=date.fromisoformat(feira["data_inicio"]),
+                    value=date.fromisoformat(cliente["data_inicio"]),
                     format="DD/MM/YYYY",
                     key=f"editar_inicio_{chave}"
                 )
@@ -1443,19 +1434,19 @@ def modulo_feiras():
             with col_opcao:
                 possui_fim = st.checkbox(
                     "Informar data de término",
-                    value=bool(feira.get("data_fim")),
+                    value=bool(cliente.get("data_fim")),
                     key=f"editar_possui_fim_{chave}"
                 )
 
             with col_fim:
-                fim_existente = feira.get("data_fim")
+                fim_existente = cliente.get("data_fim")
 
                 fim_input = st.date_input(
                     "Data de término (opcional)",
                     value=(
                         date.fromisoformat(fim_existente)
                         if fim_existente
-                        else date.fromisoformat(feira["data_inicio"])
+                        else date.fromisoformat(cliente["data_inicio"])
                     ),
                     format="DD/MM/YYYY",
                     key=f"editar_fim_{chave}",
@@ -1466,7 +1457,7 @@ def modulo_feiras():
 
             observacoes_editadas = st.text_area(
                 "Observações (opcional)",
-                value=feira.get("observacoes") or "",
+                value=cliente.get("observacoes") or "",
                 placeholder="Endereço completo, referências ou outras informações...",
                 key=f"editar_observacoes_{chave}"
             )
@@ -1478,7 +1469,7 @@ def modulo_feiras():
                 "Salvar alterações",
                 on_click_cancelar=cancelar_formulario,
                 args_cancelar=(
-                    "ir_lista_feiras",
+                    "ir_lista_clientes",
                     (
                         "editar_cliente_id",
                         f"editar_nome_{chave}",
@@ -1514,16 +1505,16 @@ def modulo_feiras():
 
                     try:
                         (
-                            supabase.table("feiras")
+                            supabase.table("clientes")
                             .update(dados_atualizados)
-                            .eq("id", feira_id)
+                            .eq("id", cliente_id)
                             .execute()
                         )
 
-                        st.session_state.mensagem_feiras = (
+                        st.session_state.mensagem_clientes = (
                             "Alterações salvas com sucesso!"
                         )
-                        st.session_state.ir_lista_feiras = True
+                        st.session_state.ir_lista_clientes = True
                         st.rerun()
 
                     except Exception as erro:
@@ -1534,16 +1525,16 @@ def modulo_feiras():
 
         exibir_aviso_financeiro("aviso_duplicacao_cliente")
 
-        if not feiras:
+        if not clientes:
             st.info("Cadastre um cliente para poder duplicá-lo.")
         else:
-            feira_por_id = {feira["id"]: feira for feira in feiras}
+            cliente_por_id = {cliente["id"]: cliente for cliente in clientes}
 
-            if st.session_state.get("duplicar_cliente_id") not in feira_por_id:
+            if st.session_state.get("duplicar_cliente_id") not in cliente_por_id:
                 st.session_state.pop("duplicar_cliente_id", None)
 
             origem_id = seletor_cliente(
-                feiras,
+                clientes,
                 rotulo="Cliente a duplicar *",
                 chave="duplicar_cliente_id",
                 modo="edicao",
@@ -1555,13 +1546,13 @@ def modulo_feiras():
 
             try:
                 total_associacoes = contar_registros(
-                    "produtos_feira", "feira_id", origem_id
+                    "produtos_cliente", "cliente_id", origem_id
                 )
             except Exception:
                 total_associacoes = None
 
             st.info(
-                f"Você está duplicando: **{feira_por_id[origem_id]['nome']}**"
+                f"Você está duplicando: **{cliente_por_id[origem_id]['nome']}**"
             )
 
             st.checkbox(
@@ -1608,7 +1599,7 @@ def modulo_feiras():
                 icone_salvar=":material/content_copy:",
                 on_click_salvar=solicitar_duplicacao_cliente,
                 on_click_cancelar=voltar_para_lista,
-                args_cancelar=("ir_lista_feiras",),
+                args_cancelar=("ir_lista_clientes",),
             )
 
 
@@ -2025,11 +2016,11 @@ def modulo_produtos():
 # MÓDULO PRODUTOS POR CLIENTE
 # =====================================================
 
-def modulo_produtos_feira():
+def modulo_produtos_cliente():
 
     if st.session_state.get("limpar_nova_associacao", False):
         for chave in [
-            "pf_nova_feira", "pf_novo_produto", "pf_valor_base",
+            "pf_nova_cliente", "pf_novo_produto", "pf_valor_base",
             "pf_percentual", "pf_preco_publico", "pf_quantidade",
             "pf_observacoes"
         ]:
@@ -2038,10 +2029,10 @@ def modulo_produtos_feira():
         st.session_state.limpar_nova_associacao = False
 
     if st.session_state.get("ir_lista_associacoes", False):
-        st.session_state["secao_produtos_feira"] = "Lista de associações"
+        st.session_state["secao_produtos_cliente"] = "Lista de associações"
         st.session_state.ir_lista_associacoes = False
 
-    mensagem = st.session_state.pop("mensagem_produtos_feira", None)
+    mensagem = st.session_state.pop("mensagem_produtos_cliente", None)
 
     st.title("Produtos por cliente")
     st.caption(
@@ -2052,29 +2043,29 @@ def modulo_produtos_feira():
         st.success(mensagem)
 
     try:
-        feiras = buscar_feiras()
+        clientes = buscar_clientes()
         produtos = buscar_produtos()
 
         associacoes = buscar_todos_paginado(lambda: (
-            supabase.table("produtos_feira").select("*")
+            supabase.table("produtos_cliente").select("*")
         ))
 
     except Exception as erro:
         st.error(f"Não foi possível carregar os dados: {erro}")
         return
 
-    feiras_por_id = {f["id"]: f for f in feiras}
+    clientes_por_id = {f["id"]: f for f in clientes}
     produtos_por_id = {p["id"]: p for p in produtos}
     associacoes_por_id = {a["id"]: a for a in associacoes}
 
-    feiras_ordenadas = ordenar_clientes(feiras)
+    clientes_ordenadas = ordenar_clientes(clientes)
 
     col1, col2 = st.columns(2)
     col1.metric("Associações cadastradas", len(associacoes))
 
     col2.metric(
         "Clientes com produtos",
-        len(set(a["feira_id"] for a in associacoes))
+        len(set(a["cliente_id"] for a in associacoes))
     )
 
     st.divider()
@@ -2087,7 +2078,7 @@ def modulo_produtos_feira():
             "Editar associação"
         ],
         horizontal=True,
-        key="secao_produtos_feira",
+        key="secao_produtos_cliente",
         label_visibility="collapsed"
     )
 
@@ -2096,7 +2087,7 @@ def modulo_produtos_feira():
     if secao == "Nova associação":
         st.subheader("Associar produto a um cliente")
 
-        if not feiras:
+        if not clientes:
             st.info("Cadastre um cliente antes de associar produtos.")
             return
 
@@ -2108,14 +2099,14 @@ def modulo_produtos_feira():
             st.info("Cadastre ou ative um produto antes de continuar.")
             return
 
-        feira_id = seletor_cliente(
-            feiras,
+        cliente_id = seletor_cliente(
+            clientes,
             rotulo="Cliente *",
-            chave="pf_nova_feira",
+            chave="pf_nova_cliente",
             modo="obrigatorio",
         )
 
-        if feira_id is None:
+        if cliente_id is None:
             st.info(
                 "Selecione o cliente para ver os produtos disponíveis "
                 "e continuar a associação."
@@ -2137,7 +2128,7 @@ def modulo_produtos_feira():
         produtos_disponiveis = [
             p for p in produtos_ativos
             if not any(
-                a["feira_id"] == feira_id
+                a["cliente_id"] == cliente_id
                 and a["produto_id"] == p["id"]
                 for a in associacoes
             )
@@ -2266,7 +2257,7 @@ def modulo_produtos_feira():
                 pass
             else:
                 dados = {
-                    "feira_id": feira_id,
+                    "cliente_id": cliente_id,
                     "produto_id": produto_id,
                     "valor_base_unitario": valor_base,
                     "percentual_acrescimo": percentual,
@@ -2277,12 +2268,12 @@ def modulo_produtos_feira():
 
                 try:
                     (
-                        supabase.table("produtos_feira")
+                        supabase.table("produtos_cliente")
                         .insert(dados)
                         .execute()
                     )
 
-                    st.session_state.mensagem_produtos_feira = (
+                    st.session_state.mensagem_produtos_cliente = (
                         "Produto associado ao cliente com sucesso!"
                     )
                     st.session_state.limpar_nova_associacao = True
@@ -2305,15 +2296,15 @@ def modulo_produtos_feira():
                 "Nova associação",
                 "associacoes_vazio_nova",
                 navegar_estado,
-                ({"secao_produtos_feira": "Nova associação"},),
+                ({"secao_produtos_cliente": "Nova associação"},),
             )
             return
 
         with barra_filtros():
             col_cliente, col_busca = st.columns(2)
             with col_cliente:
-                feira_filtro = seletor_cliente(
-                    feiras,
+                cliente_filtro = seletor_cliente(
+                    clientes,
                     rotulo="Cliente",
                     chave="pf_filtro_cliente",
                     modo="filtro",
@@ -2333,8 +2324,8 @@ def modulo_produtos_feira():
         associacoes_filtradas = [
             a for a in associacoes
             if (
-                feira_filtro is None
-                or a["feira_id"] == feira_filtro
+                cliente_filtro is None
+                or a["cliente_id"] == cliente_filtro
             )
             and busca_corresponde(
                 busca,
@@ -2365,7 +2356,7 @@ def modulo_produtos_feira():
             associacoes_filtradas,
             "associacoes_lista",
             (
-                feira_filtro,
+                cliente_filtro,
                 busca,
                 tuple(a["id"] for a in associacoes_filtradas),
             ),
@@ -2373,8 +2364,8 @@ def modulo_produtos_feira():
             produto = produtos_por_id.get(
                 associacao["produto_id"], {}
             )
-            feira = feiras_por_id.get(
-                associacao["feira_id"], {}
+            cliente = clientes_por_id.get(
+                associacao["cliente_id"], {}
             )
 
             with cartao():
@@ -2383,12 +2374,12 @@ def modulo_produtos_feira():
                     f"**{produto.get('nome', 'Produto não encontrado')}**"
                 )
                 col_nome.caption(
-                    f"Cliente: {feira.get('nome', 'Não encontrado')}"
+                    f"Cliente: {cliente.get('nome', 'Não encontrado')}"
                 )
                 with col_menu:
                     menu_acoes(f"associacao_{associacao['id']}", [
                         ("Editar", ":material/edit:", {
-                            "secao_produtos_feira": "Editar associação",
+                            "secao_produtos_cliente": "Editar associação",
                             "editar_associacao_id": associacao["id"]
                         }),
                         ("Excluir associação", ":material/delete:", {
@@ -2435,7 +2426,7 @@ def modulo_produtos_feira():
                         "Excluir associação?",
                         (
                             f"Confirma a exclusão de **{produto.get('nome', 'este produto')}** "
-                            f"da associação com **{feira.get('nome', 'este cliente')}**? "
+                            f"da associação com **{cliente.get('nome', 'este cliente')}**? "
                             "O produto continuará cadastrado no sistema. "
                             "Esta exclusão não tem volta."
                         ),
@@ -2452,7 +2443,7 @@ def modulo_produtos_feira():
                         try:
                             itens_vinculados = contar_registros(
                                 "itens_venda",
-                                "produto_feira_id",
+                                "produto_cliente_id",
                                 associacao_id_lista
                             )
 
@@ -2465,14 +2456,14 @@ def modulo_produtos_feira():
                                 )
                             else:
                                 excluir_registro(
-                                    "produtos_feira",
+                                    "produtos_cliente",
                                     "id",
                                     associacao_id_lista
                                 )
                                 st.session_state.pop(
                                     "confirmar_exclusao_associacao_id", None
                                 )
-                                st.session_state.mensagem_produtos_feira = (
+                                st.session_state.mensagem_produtos_cliente = (
                                     "Associação excluída com sucesso. "
                                     "O produto permanece no cadastro geral."
                                 )
@@ -2507,8 +2498,8 @@ def modulo_produtos_feira():
                     associacoes_por_id[item_id]["produto_id"], {}
                 ).get("nome", "Produto") +
                 " — " +
-                feiras_por_id.get(
-                    associacoes_por_id[item_id]["feira_id"], {}
+                clientes_por_id.get(
+                    associacoes_por_id[item_id]["cliente_id"], {}
                 ).get("nome", "Cliente")
             )
         )
@@ -2519,13 +2510,13 @@ def modulo_produtos_feira():
         produto = produtos_por_id.get(
             associacao["produto_id"], {}
         )
-        feira = feiras_por_id.get(
-            associacao["feira_id"], {}
+        cliente = clientes_por_id.get(
+            associacao["cliente_id"], {}
         )
 
         st.info(
             f"Produto: **{produto.get('nome', '')}**  \n"
-            f"Cliente: **{feira.get('nome', '')}**"
+            f"Cliente: **{cliente.get('nome', '')}**"
         )
 
         valor_base_editado = st.number_input(
@@ -2621,13 +2612,13 @@ def modulo_produtos_feira():
 
                 try:
                     (
-                        supabase.table("produtos_feira")
+                        supabase.table("produtos_cliente")
                         .update(dados_atualizados)
                         .eq("id", associacao_id)
                         .execute()
                     )
 
-                    st.session_state.mensagem_produtos_feira = (
+                    st.session_state.mensagem_produtos_cliente = (
                         "Alterações salvas com sucesso!"
                     )
                     st.session_state.ir_lista_associacoes = True
@@ -2657,7 +2648,7 @@ def calcular_saldo_estoque(
     movimentacoes,
     produto_id,
     local,
-    feira_id=None
+    cliente_id=None
 ):
     saldo = 0
 
@@ -2672,14 +2663,14 @@ def calcular_saldo_estoque(
             if movimento["origem"] == "CENTRAL":
                 saldo -= int(movimento["quantidade"])
 
-        elif local == "FEIRA":
-            if movimento.get("feira_id") != feira_id:
+        elif local == "CLIENTE":
+            if movimento.get("cliente_id") != cliente_id:
                 continue
 
-            if movimento["destino"] == "FEIRA":
+            if movimento["destino"] == "CLIENTE":
                 saldo += int(movimento["quantidade"])
 
-            if movimento["origem"] == "FEIRA":
+            if movimento["origem"] == "CLIENTE":
                 saldo -= int(movimento["quantidade"])
 
     return saldo
@@ -2688,8 +2679,8 @@ def calcular_saldo_estoque(
 def nome_tipo_movimentacao(tipo):
     nomes = {
         "ENTRADA": "Entrada no estoque central",
-        "ENVIO_FEIRA": "Envio para cliente",
-        "RETORNO_FEIRA": "Retorno ao estoque central",
+        "ENVIO_CLIENTE": "Envio para cliente",
+        "RETORNO_CLIENTE": "Retorno ao estoque central",
         "VENDA": "Venda",
         "PERDA": "Perda",
         "OUTRA_SAIDA": "Outra saída",
@@ -2711,11 +2702,11 @@ def modulo_estoque():
         for chave in [
             "estoque_operacao",
             "estoque_produto",
-            "estoque_feira_envio",
-            "estoque_feira_retorno",
-            "estoque_feira_saida",
-            "estoque_feira_ajuste_entrada",
-            "estoque_feira_ajuste_saida",
+            "estoque_cliente_envio",
+            "estoque_cliente_retorno",
+            "estoque_cliente_saida",
+            "estoque_cliente_ajuste_entrada",
+            "estoque_cliente_ajuste_saida",
             "estoque_quantidade",
             "estoque_data",
             "estoque_observacoes"
@@ -2738,7 +2729,7 @@ def modulo_estoque():
 
     try:
         produtos = buscar_produtos()
-        feiras = buscar_feiras()
+        clientes = buscar_clientes()
         movimentacoes = buscar_movimentacoes_estoque()
 
     except Exception as erro:
@@ -2746,7 +2737,7 @@ def modulo_estoque():
         return
 
     produtos_por_id = {p["id"]: p for p in produtos}
-    feiras_por_id = {f["id"]: f for f in feiras}
+    clientes_por_id = {f["id"]: f for f in clientes}
 
     produtos_ativos = [
         p for p in produtos if p.get("ativo", True)
@@ -2886,7 +2877,7 @@ def modulo_estoque():
         else:
             st.subheader("Estoque por cliente")
 
-            if not feiras:
+            if not clientes:
                 estado_vazio(
                     "Cadastre um cliente para consultar os saldos.",
                     "Cadastrar cliente",
@@ -2896,7 +2887,7 @@ def modulo_estoque():
                         "nav_grupo": "Cadastros e produtos",
                         "nav_modulo_Cadastros e produtos": "Clientes",
                         "destino_atalho": {
-                            "secao_feiras": "Novo cliente"
+                            "secao_clientes": "Novo cliente"
                         },
                     },),
                     icone=":material/person_add:",
@@ -2905,10 +2896,10 @@ def modulo_estoque():
                 with barra_filtros():
                     col_cliente, col_busca = st.columns(2)
                     with col_cliente:
-                        feira_consulta_id = seletor_cliente(
-                            feiras,
+                        cliente_consulta_id = seletor_cliente(
+                            clientes,
                             rotulo="Cliente",
-                            chave="estoque_feira_consulta",
+                            chave="estoque_cliente_consulta",
                             modo="obrigatorio",
                         )
                     with col_busca:
@@ -2921,19 +2912,19 @@ def modulo_estoque():
                     botao_limpar_filtros(
                         "estoque_cliente_limpar_filtros",
                         {
-                            "estoque_feira_consulta": None,
+                            "estoque_cliente_consulta": None,
                             "estoque_cliente_busca": "",
                         },
                     )
 
-                if feira_consulta_id is None:
+                if cliente_consulta_id is None:
                     st.info(
                         "Selecione o cliente para consultar os saldos dele."
                     )
                 else:
 
-                    nome_cliente_estoque = feiras_por_id[
-                        feira_consulta_id
+                    nome_cliente_estoque = clientes_por_id[
+                        cliente_consulta_id
                     ]["nome"]
 
                     produtos_com_saldo_cliente = 0
@@ -2943,8 +2934,8 @@ def modulo_estoque():
                         saldo = calcular_saldo_estoque(
                             movimentacoes,
                             produto["id"],
-                            "FEIRA",
-                            feira_consulta_id
+                            "CLIENTE",
+                            cliente_consulta_id
                         )
 
                         if saldo > 0:
@@ -2971,7 +2962,7 @@ def modulo_estoque():
                         p for p in produtos
                         if any(
                             m.get("produto_id") == p["id"]
-                            and m.get("feira_id") == feira_consulta_id
+                            and m.get("cliente_id") == cliente_consulta_id
                             for m in movimentacoes
                         )
                         and busca_corresponde(
@@ -3011,7 +3002,7 @@ def modulo_estoque():
                             produtos_com_movimento,
                             "estoque_cliente_lista",
                             (
-                                feira_consulta_id,
+                                cliente_consulta_id,
                                 busca_estoque_cliente,
                                 tuple(
                                     p["id"]
@@ -3022,8 +3013,8 @@ def modulo_estoque():
                             saldo = calcular_saldo_estoque(
                                 movimentacoes,
                                 produto["id"],
-                                "FEIRA",
-                                feira_consulta_id
+                                "CLIENTE",
+                                cliente_consulta_id
                             )
 
                             with cartao():
@@ -3109,7 +3100,7 @@ def modulo_estoque():
             key="estoque_produto"
         )
 
-        feira_id = None
+        cliente_id = None
         tipo = None
         origem = None
         destino = None
@@ -3120,20 +3111,20 @@ def modulo_estoque():
             destino = "CENTRAL"
 
         elif operacao == "Enviar produtos para um cliente":
-            tipo = "ENVIO_FEIRA"
+            tipo = "ENVIO_CLIENTE"
             origem = "CENTRAL"
-            destino = "FEIRA"
+            destino = "CLIENTE"
 
-            if not feiras:
+            if not clientes:
                 st.warning(
                     "Cadastre um cliente antes de registrar um envio."
                 )
                 return
 
-            feira_id = seletor_cliente(
-                feiras,
+            cliente_id = seletor_cliente(
+                clientes,
                 rotulo="Cliente de destino *",
-                chave="estoque_feira_envio",
+                chave="estoque_cliente_envio",
                 modo="obrigatorio",
             )
 
@@ -3149,24 +3140,24 @@ def modulo_estoque():
             )
 
         elif operacao == "Retornar produtos ao estoque central":
-            tipo = "RETORNO_FEIRA"
-            origem = "FEIRA"
+            tipo = "RETORNO_CLIENTE"
+            origem = "CLIENTE"
             destino = "CENTRAL"
 
-            if not feiras:
+            if not clientes:
                 st.warning(
                     "Cadastre um cliente antes de registrar um retorno."
                 )
                 return
 
-            feira_id = seletor_cliente(
-                feiras,
+            cliente_id = seletor_cliente(
+                clientes,
                 rotulo="Cliente de origem *",
-                chave="estoque_feira_retorno",
+                chave="estoque_cliente_retorno",
                 modo="obrigatorio",
             )
 
-            if feira_id is None:
+            if cliente_id is None:
                 st.caption(
                     "Selecione o cliente para ver o saldo disponível."
                 )
@@ -3174,8 +3165,8 @@ def modulo_estoque():
                 saldo_disponivel = calcular_saldo_estoque(
                     movimentacoes,
                     produto_id,
-                    "FEIRA",
-                    feira_id
+                    "CLIENTE",
+                    cliente_id
                 )
 
                 st.caption(
@@ -3204,23 +3195,23 @@ def modulo_estoque():
                 origem = "CENTRAL"
                 destino = "EXTERNO"
             else:
-                origem = "FEIRA"
+                origem = "CLIENTE"
                 destino = "EXTERNO"
 
-                if not feiras:
+                if not clientes:
                     st.warning(
                         "Cadastre um cliente antes de registrar a saída."
                     )
                     return
 
-                feira_id = seletor_cliente(
-                    feiras,
+                cliente_id = seletor_cliente(
+                    clientes,
                     rotulo="Cliente de origem *",
-                    chave="estoque_feira_saida",
+                    chave="estoque_cliente_saida",
                     modo="obrigatorio",
                 )
 
-            if origem == "FEIRA" and feira_id is None:
+            if origem == "CLIENTE" and cliente_id is None:
                 st.caption(
                     "Selecione o cliente para ver o saldo disponível."
                 )
@@ -3228,8 +3219,8 @@ def modulo_estoque():
                 saldo_disponivel = calcular_saldo_estoque(
                     movimentacoes,
                     produto_id,
-                    "CENTRAL" if origem == "CENTRAL" else "FEIRA",
-                    feira_id
+                    "CENTRAL" if origem == "CENTRAL" else "CLIENTE",
+                    cliente_id
                 )
 
                 st.caption(
@@ -3250,18 +3241,18 @@ def modulo_estoque():
             if local_ajuste == "Estoque central":
                 destino = "CENTRAL"
             else:
-                destino = "FEIRA"
+                destino = "CLIENTE"
 
-                if not feiras:
+                if not clientes:
                     st.warning(
                         "Cadastre um cliente antes de registrar o ajuste."
                     )
                     return
 
-                feira_id = seletor_cliente(
-                    feiras,
+                cliente_id = seletor_cliente(
+                    clientes,
                     rotulo="Cliente de destino *",
-                    chave="estoque_feira_ajuste_entrada",
+                    chave="estoque_cliente_ajuste_entrada",
                     modo="obrigatorio",
                 )
 
@@ -3278,18 +3269,18 @@ def modulo_estoque():
             if local_ajuste == "Estoque central":
                 origem = "CENTRAL"
             else:
-                origem = "FEIRA"
+                origem = "CLIENTE"
 
-                if not feiras:
+                if not clientes:
                     st.warning(
                         "Cadastre um cliente antes de registrar o ajuste."
                     )
                     return
 
-                feira_id = seletor_cliente(
-                    feiras,
+                cliente_id = seletor_cliente(
+                    clientes,
                     rotulo="Cliente de origem *",
-                    chave="estoque_feira_ajuste_saida",
+                    chave="estoque_cliente_ajuste_saida",
                     modo="obrigatorio",
                 )
 
@@ -3343,7 +3334,7 @@ def modulo_estoque():
 
         if salvar_movimentacao:
             faltantes = []
-            if (origem == "FEIRA" or destino == "FEIRA") and feira_id is None:
+            if (origem == "CLIENTE" or destino == "CLIENTE") and cliente_id is None:
                 faltantes.append("cliente")
             if quantidade is None or quantidade <= 0:
                 faltantes.append("quantidade maior que zero")
@@ -3352,7 +3343,7 @@ def modulo_estoque():
             else:
                 dados = {
                     "produto_id": produto_id,
-                    "feira_id": feira_id,
+                    "cliente_id": cliente_id,
                     "tipo": tipo,
                     "quantidade": int(quantidade),
                     "data_movimentacao": datetime.combine(
@@ -3441,8 +3432,8 @@ def modulo_estoque():
                     options=[
                         "TODAS",
                         "ENTRADA",
-                        "ENVIO_FEIRA",
-                        "RETORNO_FEIRA",
+                        "ENVIO_CLIENTE",
+                        "RETORNO_CLIENTE",
                         "VENDA",
                         "PERDA",
                         "OUTRA_SAIDA",
@@ -3531,8 +3522,8 @@ def modulo_estoque():
                 movimento["produto_id"], {}
             )
 
-            feira = feiras_por_id.get(
-                movimento.get("feira_id"), {}
+            cliente = clientes_por_id.get(
+                movimento.get("cliente_id"), {}
             )
 
             data_texto = formatar_data_movimentacao(
@@ -3560,16 +3551,16 @@ def modulo_estoque():
 
                 col_local.caption("Cliente / Local")
 
-                if movimento.get("feira_id"):
+                if movimento.get("cliente_id"):
                     col_local.write(
-                        feira.get("nome", "Cliente não encontrado")
+                        cliente.get("nome", "Cliente não encontrado")
                     )
                 else:
                     col_local.write("Estoque central")
 
                 nomes_locais = {
                     "CENTRAL": "Estoque central",
-                    "FEIRA": "Cliente",
+                    "CLIENTE": "Cliente",
                     "EXTERNO": "Externo"
                 }
 
@@ -3672,20 +3663,20 @@ def modulo_estoque():
                                 )
                                 quantidade_nova = int(quantidade_editada)
                                 origem_movimento = movimento.get("origem")
-                                feira_movimento = movimento.get("feira_id")
+                                cliente_movimento = movimento.get("cliente_id")
                                 produto_movimento = movimento.get("produto_id")
 
                                 # A edição de quantidade não pode deixar
                                 # negativo o saldo atual do local de origem.
                                 local_saldo = (
                                     "CENTRAL" if origem_movimento == "CENTRAL"
-                                    else "FEIRA"
+                                    else "CLIENTE"
                                 )
                                 saldo_atual = calcular_saldo_estoque(
                                     movimentacoes,
                                     produto_movimento,
                                     local_saldo,
-                                    feira_movimento
+                                    cliente_movimento
                                 )
                                 saldo_apos_edicao = (
                                     saldo_atual + quantidade_antiga - quantidade_nova
@@ -3878,7 +3869,7 @@ def registrar_venda(
 
         for item_rascunho in itens_rascunho:
             associacao_item = associacoes_por_id.get(
-                item_rascunho["produto_feira_id"]
+                item_rascunho["produto_cliente_id"]
             )
             if not associacao_item:
                 problemas_estoque.append(
@@ -3889,7 +3880,7 @@ def registrar_venda(
             saldo_atual = calcular_saldo_estoque(
                 movimentacoes_atualizadas,
                 associacao_item["produto_id"],
-                "FEIRA",
+                "CLIENTE",
                 cliente_id
             )
             if int(item_rascunho["quantidade"]) > saldo_atual:
@@ -3917,7 +3908,7 @@ def registrar_venda(
         )
 
     dados_venda = {
-        "feira_id": cliente_id,
+        "cliente_id": cliente_id,
         "canal": canal,
         "tipo_registro": tipo_registro,
         # Data e hora com fuso explícito (ex.: 2026-12-01T22:54:00-03:00).
@@ -3942,8 +3933,8 @@ def registrar_venda(
         for item in itens_rascunho:
             dados_itens.append({
                 "venda_id": venda_id,
-                "produto_feira_id": item["produto_feira_id"],
-                "feira_id": cliente_id,
+                "produto_cliente_id": item["produto_cliente_id"],
+                "cliente_id": cliente_id,
                 "quantidade": item["quantidade"],
                 "valor_base_unitario": item["valor_base_unitario"],
                 "preco_publico_unitario": item["preco_publico_unitario"],
@@ -4066,15 +4057,15 @@ def processar_cancelamento_venda(venda_id, motivo, confirmado):
 def ajustar_item_venda(associacao, cliente_id, passo, saldo):
     """Botões − e + da nova venda."""
     for item in st.session_state.venda_itens_rascunho:
-        if item["produto_feira_id"] == associacao["id"]:
+        if item["produto_cliente_id"] == associacao["id"]:
             item["quantidade"] = max(1, min(saldo, item["quantidade"] + passo))
             return
 
     if passo > 0 and saldo > 0:
         preco = float(associacao["preco_venda_publico"])
         st.session_state.venda_itens_rascunho.append({
-            "produto_feira_id": associacao["id"],
-            "feira_id": cliente_id,
+            "produto_cliente_id": associacao["id"],
+            "cliente_id": cliente_id,
             "quantidade": 1,
             "valor_base_unitario": float(associacao["valor_base_unitario"]),
             "preco_publico_unitario": preco,
@@ -4109,7 +4100,7 @@ def digitar_item_venda(associacao_id, chave, campo, saldo):
         valor = float(valor)
 
     for item in st.session_state.venda_itens_rascunho:
-        if item["produto_feira_id"] == associacao_id:
+        if item["produto_cliente_id"] == associacao_id:
             item[campo] = valor
 
 
@@ -4157,11 +4148,11 @@ def modulo_vendas():
         st.success(mensagem)
 
     try:
-        feiras = buscar_feiras()
+        clientes = buscar_clientes()
         produtos = buscar_produtos()
 
         associacoes = buscar_todos_paginado(lambda: (
-            supabase.table("produtos_feira").select("*")
+            supabase.table("produtos_cliente").select("*")
         ))
 
         vendas = buscar_vendas()
@@ -4172,7 +4163,7 @@ def modulo_vendas():
         st.error(f"Não foi possível carregar os dados: {erro}")
         return
 
-    feiras_por_id = {f["id"]: f for f in feiras}
+    clientes_por_id = {f["id"]: f for f in clientes}
     produtos_por_id = {p["id"]: p for p in produtos}
     associacoes_por_id = {a["id"]: a for a in associacoes}
 
@@ -4225,7 +4216,7 @@ def modulo_vendas():
 
         st.subheader("Nova venda")
 
-        if not feiras:
+        if not clientes:
             st.info("Cadastre um cliente antes de registrar vendas.")
             return
 
@@ -4258,7 +4249,7 @@ def modulo_vendas():
 
         with col_cliente:
             cliente_id = seletor_cliente(
-                feiras,
+                clientes,
                 rotulo="Cliente *",
                 chave="venda_cliente",
                 modo="obrigatorio",
@@ -4364,9 +4355,9 @@ def modulo_vendas():
         # de associações.
         try:
             todas_associacoes_cliente = buscar_todos_paginado(lambda: (
-                supabase.table("produtos_feira")
+                supabase.table("produtos_cliente")
                 .select("*")
-                .eq("feira_id", str(cliente_id))
+                .eq("cliente_id", str(cliente_id))
             ))
         except Exception as erro:
             st.error(
@@ -4396,7 +4387,7 @@ def modulo_vendas():
             a["id"]: calcular_saldo_estoque(
                 movimentacoes_estoque,
                 a["produto_id"],
-                "FEIRA",
+                "CLIENTE",
                 cliente_id
             )
             for a in associacoes_ativas
@@ -4441,7 +4432,7 @@ def modulo_vendas():
         st.caption("Toque em + para incluir o produto na venda.")
 
         itens_por_associacao = {
-            item["produto_feira_id"]: item
+            item["produto_cliente_id"]: item
             for item in st.session_state.venda_itens_rascunho
         }
 
@@ -4508,7 +4499,7 @@ def modulo_vendas():
             unidades = 0
 
             for item in st.session_state.venda_itens_rascunho:
-                associacao_id = item["produto_feira_id"]
+                associacao_id = item["produto_cliente_id"]
                 associacao = associacoes_por_id.get(associacao_id, {})
                 produto = produtos_por_id.get(
                     associacao.get("produto_id"), {}
@@ -4723,7 +4714,7 @@ def modulo_vendas():
 
             with col_cliente:
                 filtro_cliente = seletor_cliente(
-                    feiras,
+                    clientes,
                     rotulo="Cliente",
                     chave="vendas_filtro_cliente",
                     modo="filtro",
@@ -4763,7 +4754,7 @@ def modulo_vendas():
         vendas_do_cliente = [
             venda for venda in vendas
             if filtro_cliente is None
-            or venda["feira_id"] == filtro_cliente
+            or venda["cliente_id"] == filtro_cliente
         ]
 
         # Os indicadores acompanham apenas o filtro de cliente, como
@@ -4816,8 +4807,8 @@ def modulo_vendas():
         ):
             venda_id = venda["id"]
 
-            cliente = feiras_por_id.get(
-                venda["feira_id"],
+            cliente = clientes_por_id.get(
+                venda["cliente_id"],
                 {}
             )
 
@@ -4879,7 +4870,7 @@ def modulo_vendas():
                     if itens:
                         for item in itens:
                             associacao = associacoes_por_id.get(
-                                item["produto_feira_id"],
+                                item["produto_cliente_id"],
                                 {}
                             )
 
@@ -5075,7 +5066,7 @@ def buscar_acertos_md():
 
 def buscar_alocacoes_md():
     return buscar_todos_paginado(lambda: (
-        supabase.table("acertos_md_feiras").select("*")
+        supabase.table("acertos_md_clientes").select("*")
     ))
 
 
@@ -5239,7 +5230,7 @@ def filtro_periodo(prefixo, coluna, padrao="Este mês"):
 
 
 def carregar_dados_financeiros():
-    feiras = buscar_feiras()
+    clientes = buscar_clientes()
     vendas = buscar_vendas()
     itens = buscar_itens_venda()
     acertos = buscar_acertos_md()
@@ -5252,8 +5243,8 @@ def carregar_dados_financeiros():
         itens_por_venda.setdefault(item["venda_id"], []).append(item)
 
     return {
-        "feiras": feiras,
-        "feiras_por_id": {f["id"]: f for f in feiras},
+        "clientes": clientes,
+        "clientes_por_id": {f["id"]: f for f in clientes},
         "vendas": vendas,
         "itens_por_venda": itens_por_venda,
         "acertos": acertos,
@@ -5298,9 +5289,9 @@ def calcular_contas_receber(dados):
     """
     contas = {}
 
-    def conta(feira_id):
-        return contas.setdefault(feira_id, {
-            "feira_id": feira_id,
+    def conta(cliente_id):
+        return contas.setdefault(cliente_id, {
+            "cliente_id": cliente_id,
             "devido_c": 0,
             "praticado_c": 0,
             "recebido_c": 0,
@@ -5318,7 +5309,7 @@ def calcular_contas_receber(dados):
         itens = dados["itens_por_venda"].get(venda["id"], [])
         praticado, a_receber = calcular_totais_venda(itens, "MANO_DOWN")
 
-        item_conta = conta(venda["feira_id"])
+        item_conta = conta(venda["cliente_id"])
         item_conta["devido_c"] += centavos(a_receber)
         item_conta["praticado_c"] += centavos(praticado)
         item_conta["vendas"].append({
@@ -5332,7 +5323,7 @@ def calcular_contas_receber(dados):
     for alocacao in dados["alocacoes"]:
         acerto = dados["acertos_por_id"].get(alocacao["acerto_id"], {})
 
-        item_conta = conta(alocacao["feira_id"])
+        item_conta = conta(alocacao["cliente_id"])
         item_conta["recebido_c"] += centavos(alocacao["valor_alocado"])
         sobra_c = 0
 
@@ -5376,17 +5367,17 @@ def calcular_contas_receber(dados):
     return contas
 
 
-def calcular_visao_geral(dados, inicio, fim, feira_ids):
+def calcular_visao_geral(dados, inicio, fim, cliente_ids):
     """
     Indicadores financeiros. Vendas respeitam o período pela data da venda,
     acertos pela data do recebimento e despesas pela data da despesa.
     O saldo a receber do Mano Down é sempre o saldo atual (acumulado).
 
-    feira_ids: lista de IDs de clientes; None ou lista vazia = todos.
+    cliente_ids: lista de IDs de clientes; None ou lista vazia = todos.
     Com clientes selecionados, ficam de fora as despesas sem cliente e as
     diferenças de depósito.
     """
-    selecionados = set(feira_ids) if feira_ids else None
+    selecionados = set(cliente_ids) if cliente_ids else None
     faturamento_c = 0
     diretas_c = 0
     md_praticado_c = 0
@@ -5395,7 +5386,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
         if venda.get("status") != "ATIVA":
             continue
 
-        if selecionados and venda["feira_id"] not in selecionados:
+        if selecionados and venda["cliente_id"] not in selecionados:
             continue
 
         if not dentro_do_periodo(venda_para_data(venda), inicio, fim):
@@ -5420,7 +5411,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
         if not acerto:
             continue
 
-        if selecionados and alocacao["feira_id"] not in selecionados:
+        if selecionados and alocacao["cliente_id"] not in selecionados:
             continue
 
         dia = data_para_date(acerto.get("data_recebimento"))
@@ -5454,7 +5445,7 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
     despesas_c = 0
 
     for despesa in dados["despesas"]:
-        if selecionados and despesa.get("feira_id") not in selecionados:
+        if selecionados and despesa.get("cliente_id") not in selecionados:
             continue
 
         if not dentro_do_periodo(
@@ -5468,8 +5459,8 @@ def calcular_visao_geral(dados, inicio, fim, feira_ids):
 
     if selecionados:
         contas_consideradas = [
-            conta for feira_id, conta in contas.items()
-            if feira_id in selecionados
+            conta for cliente_id, conta in contas.items()
+            if cliente_id in selecionados
         ]
     else:
         contas_consideradas = list(contas.values())
@@ -5639,14 +5630,14 @@ def registrar_acerto(
 
         try:
             (
-                supabase.table("acertos_md_feiras")
+                supabase.table("acertos_md_clientes")
                 .insert([
                     {
                         "acerto_id": acerto_id,
-                        "feira_id": feira_id,
+                        "cliente_id": cliente_id,
                         "valor_alocado": centavos(valor) / 100
                     }
-                    for feira_id, valor in alocacoes.items()
+                    for cliente_id, valor in alocacoes.items()
                 ])
                 .execute()
             )
@@ -5683,7 +5674,7 @@ def registrar_acerto(
 
 
 def registrar_despesa(
-    feira_id,
+    cliente_id,
     descricao,
     categoria,
     valor,
@@ -5702,7 +5693,7 @@ def registrar_despesa(
         return "aviso", texto_campos_faltantes(faltantes), None
 
     assinatura = (
-        str(feira_id),
+        str(cliente_id),
         descricao.strip(),
         categoria,
         centavos(valor),
@@ -5721,7 +5712,7 @@ def registrar_despesa(
         (
             supabase.table("despesas")
             .insert({
-                "feira_id": feira_id,
+                "cliente_id": cliente_id,
                 "descricao": descricao.strip(),
                 "categoria": categoria,
                 "valor": centavos(valor) / 100,
@@ -5853,24 +5844,24 @@ def aplicar_estado_acerto(acerto_id, campos_acerto, alocacoes_novas):
     4) aumenta valores, 5) inclui novos clientes.
     """
     atuais = buscar_todos_paginado(lambda: (
-        supabase.table("acertos_md_feiras").select("*").eq("acerto_id", acerto_id)
+        supabase.table("acertos_md_clientes").select("*").eq("acerto_id", acerto_id)
     ))
-    atuais_por_cliente = {a["feira_id"]: a for a in atuais}
+    atuais_por_cliente = {a["cliente_id"]: a for a in atuais}
 
     remover = [
-        a for feira_id, a in atuais_por_cliente.items()
-        if feira_id not in alocacoes_novas
+        a for cliente_id, a in atuais_por_cliente.items()
+        if cliente_id not in alocacoes_novas
     ]
     reduzir = []
     aumentar = []
     inserir = []
 
-    for feira_id, valor in alocacoes_novas.items():
-        if feira_id not in atuais_por_cliente:
-            inserir.append((feira_id, valor))
+    for cliente_id, valor in alocacoes_novas.items():
+        if cliente_id not in atuais_por_cliente:
+            inserir.append((cliente_id, valor))
             continue
 
-        atual = atuais_por_cliente[feira_id]
+        atual = atuais_por_cliente[cliente_id]
 
         if centavos(valor) < centavos(atual["valor_alocado"]):
             reduzir.append((atual, valor))
@@ -5878,11 +5869,11 @@ def aplicar_estado_acerto(acerto_id, campos_acerto, alocacoes_novas):
             aumentar.append((atual, valor))
 
     for atual in remover:
-        excluir_registro("acertos_md_feiras", "id", atual["id"])
+        excluir_registro("acertos_md_clientes", "id", atual["id"])
 
     for atual, valor in reduzir:
         atualizar_registro(
-            "acertos_md_feiras",
+            "acertos_md_clientes",
             atual["id"],
             {"valor_alocado": centavos(valor) / 100}
         )
@@ -5891,17 +5882,17 @@ def aplicar_estado_acerto(acerto_id, campos_acerto, alocacoes_novas):
 
     for atual, valor in aumentar:
         atualizar_registro(
-            "acertos_md_feiras",
+            "acertos_md_clientes",
             atual["id"],
             {"valor_alocado": centavos(valor) / 100}
         )
 
-    for feira_id, valor in inserir:
+    for cliente_id, valor in inserir:
         (
-            supabase.table("acertos_md_feiras")
+            supabase.table("acertos_md_clientes")
             .insert({
                 "acerto_id": acerto_id,
-                "feira_id": feira_id,
+                "cliente_id": cliente_id,
                 "valor_alocado": centavos(valor) / 100
             })
             .execute()
@@ -5965,7 +5956,7 @@ def editar_acerto(
         original = originais[0]
 
         alocacoes_originais = buscar_todos_paginado(lambda: (
-            supabase.table("acertos_md_feiras")
+            supabase.table("acertos_md_clientes")
             .select("*")
             .eq("acerto_id", acerto_id)
         ))
@@ -6009,7 +6000,7 @@ def editar_acerto(
                 acerto_id,
                 campos_originais,
                 {
-                    a["feira_id"]: a["valor_alocado"]
+                    a["cliente_id"]: a["valor_alocado"]
                     for a in alocacoes_originais
                 }
             )
@@ -6058,7 +6049,7 @@ def excluir_acerto(acerto_id, confirmado):
             )
 
         alocacoes_originais = buscar_todos_paginado(lambda: (
-            supabase.table("acertos_md_feiras")
+            supabase.table("acertos_md_clientes")
             .select("*")
             .eq("acerto_id", acerto_id)
         ))
@@ -6071,7 +6062,7 @@ def excluir_acerto(acerto_id, confirmado):
         )
 
     try:
-        excluir_registro("acertos_md_feiras", "acerto_id", acerto_id)
+        excluir_registro("acertos_md_clientes", "acerto_id", acerto_id)
         excluir_registro("acertos_md", "id", acerto_id)
 
     except Exception as erro:
@@ -6086,21 +6077,21 @@ def excluir_acerto(acerto_id, confirmado):
 
             if ainda_existe:
                 atuais = {
-                    a["feira_id"]
+                    a["cliente_id"]
                     for a in buscar_todos_paginado(lambda: (
-                        supabase.table("acertos_md_feiras")
+                        supabase.table("acertos_md_clientes")
                         .select("*")
                         .eq("acerto_id", acerto_id)
                     ))
                 }
 
                 for alocacao in alocacoes_originais:
-                    if alocacao["feira_id"] not in atuais:
+                    if alocacao["cliente_id"] not in atuais:
                         (
-                            supabase.table("acertos_md_feiras")
+                            supabase.table("acertos_md_clientes")
                             .insert({
                                 "acerto_id": acerto_id,
-                                "feira_id": alocacao["feira_id"],
+                                "cliente_id": alocacao["cliente_id"],
                                 "valor_alocado": alocacao["valor_alocado"],
                                 "observacoes": alocacao.get("observacoes")
                             })
@@ -6125,7 +6116,7 @@ def excluir_acerto(acerto_id, confirmado):
 
 def editar_despesa(
     despesa_id,
-    feira_id,
+    cliente_id,
     descricao,
     categoria,
     valor,
@@ -6163,7 +6154,7 @@ def editar_despesa(
             "despesas",
             despesa_id,
             {
-                "feira_id": feira_id,
+                "cliente_id": cliente_id,
                 "descricao": descricao.strip(),
                 "categoria": categoria,
                 "valor": centavos(valor) / 100,
@@ -6362,7 +6353,7 @@ def seletor_clientes(
     return list(selecionados)
 
 
-def filtros_financeiros(prefixo, feiras, com_categoria=False):
+def filtros_financeiros(prefixo, clientes, com_categoria=False):
     """
     Exibe os filtros de período, cliente e (opcionalmente) categoria.
     Retorna um dicionário ou None se o período personalizado for inválido.
@@ -6371,8 +6362,8 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
         colunas = st.columns(3 if com_categoria else 2)
 
         with colunas[1]:
-            feira_id = seletor_cliente(
-                feiras,
+            cliente_id = seletor_cliente(
+                clientes,
                 rotulo="Cliente",
                 chave=f"{prefixo}_cliente",
                 modo="filtro",
@@ -6413,7 +6404,7 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
     return {
         "inicio": inicio,
         "fim": fim,
-        "feira_id": feira_id,
+        "cliente_id": cliente_id,
         "categoria": categoria
     }
 
@@ -6422,13 +6413,13 @@ def filtros_financeiros(prefixo, feiras, com_categoria=False):
 # MÓDULO FINANCEIRO
 # =====================================================
 
-def filtros_visao_geral(feiras):
+def filtros_visao_geral(clientes):
     """
     Filtros de período e de clientes (seleção múltipla) da Visão geral.
-    Retorna (inicio, fim, feira_ids), com feira_ids = None para todos os
+    Retorna (inicio, fim, cliente_ids), com cliente_ids = None para todos os
     clientes, ou None se o período personalizado for inválido.
     """
-    feiras_ordenadas = ordenar_clientes(feiras)
+    clientes_ordenadas = ordenar_clientes(clientes)
 
     with barra_filtros():
         colunas = st.columns(2)
@@ -6436,7 +6427,7 @@ def filtros_visao_geral(feiras):
         with colunas[1]:
             selecionados = seletor_clientes(
                 "fin_vg",
-                nomes_clientes(feiras_ordenadas),
+                nomes_clientes(clientes_ordenadas),
                 rotulo="Clientes",
                 instrucao=(
                     "Marque ou desmarque os clientes que deseja incluir "
@@ -6467,21 +6458,21 @@ def filtros_visao_geral(feiras):
     inicio, fim = periodo
 
     # Marcar todos equivale a "Todos os clientes" (inclui despesas gerais).
-    if not selecionados or len(selecionados) == len(feiras_ordenadas):
+    if not selecionados or len(selecionados) == len(clientes_ordenadas):
         selecionados = None
 
     return inicio, fim, selecionados
 
 
 def area_visao_geral(dados):
-    filtros = filtros_visao_geral(dados["feiras"])
+    filtros = filtros_visao_geral(dados["clientes"])
 
     if filtros is None:
         return
 
-    inicio, fim, feira_ids = filtros
+    inicio, fim, cliente_ids = filtros
 
-    resumo = calcular_visao_geral(dados, inicio, fim, feira_ids)
+    resumo = calcular_visao_geral(dados, inicio, fim, cliente_ids)
 
     st.divider()
     st.caption(
@@ -6526,7 +6517,7 @@ def area_visao_geral(dados):
 
     col3.metric("Total de despesas", moeda(resumo["despesas"]))
 
-    if feira_ids:
+    if cliente_ids:
         col3.caption(
             "Somente dos clientes selecionados; despesas sem cliente "
             "vinculado ficam de fora."
@@ -6589,8 +6580,8 @@ def area_contas_receber(dados):
         )
         return
 
-    def nome_cliente(feira_id):
-        cliente = dados["feiras_por_id"].get(feira_id, {})
+    def nome_cliente(cliente_id):
+        cliente = dados["clientes_por_id"].get(cliente_id, {})
         return cliente.get("nome") or "Cliente não encontrado"
 
     with barra_filtros():
@@ -6601,10 +6592,10 @@ def area_contas_receber(dados):
                 "fin_cr",
                 {
                     i: rotulo_cliente_unico(
-                        dados["feiras_por_id"].get(
+                        dados["clientes_por_id"].get(
                             i, {"id": i, "nome": nome_cliente(i)}
                         ),
-                        dados["feiras"],
+                        dados["clientes"],
                     )
                     for i in sorted(
                         contas,
@@ -6678,7 +6669,7 @@ def area_contas_receber(dados):
         key=lambda c: (
             ordem[c["situacao"]],
             chave_ordenacao_cliente(
-                dados["feiras_por_id"].get(c["feira_id"], {}).get("nome")
+                dados["clientes_por_id"].get(c["cliente_id"], {}).get("nome")
             )
         )
     )
@@ -6710,10 +6701,10 @@ def area_contas_receber(dados):
         (
             tuple(selecionados or []),
             filtro_situacao,
-            tuple(c["feira_id"] for c in lista),
+            tuple(c["cliente_id"] for c in lista),
         ),
     ):
-        cliente = dados["feiras_por_id"].get(conta["feira_id"], {})
+        cliente = dados["clientes_por_id"].get(conta["cliente_id"], {})
 
         with cartao():
             col_nome, col_status = st.columns([4, 1])
@@ -6844,13 +6835,13 @@ def area_acertos(dados):
 
     st.divider()
 
-    feiras = dados["feiras"]
-    feiras_por_id = dados["feiras_por_id"]
+    clientes = dados["clientes"]
+    clientes_por_id = dados["clientes_por_id"]
 
     if secao == "Lista de acertos":
         st.subheader("Acertos recebidos do Mano Down")
 
-        filtros = filtros_financeiros("fin_ac", feiras)
+        filtros = filtros_financeiros("fin_ac", clientes)
 
         if filtros is None:
             return
@@ -6872,8 +6863,8 @@ def area_acertos(dados):
 
             aloc_acerto = alocacoes_por_acerto.get(acerto["id"], [])
 
-            if filtros["feira_id"] and not any(
-                a["feira_id"] == filtros["feira_id"] for a in aloc_acerto
+            if filtros["cliente_id"] and not any(
+                a["cliente_id"] == filtros["cliente_id"] for a in aloc_acerto
             ):
                 continue
 
@@ -6887,12 +6878,12 @@ def area_acertos(dados):
             reverse=True
         )
 
-        if filtros["feira_id"]:
+        if filtros["cliente_id"]:
             total_listado_c = sum(
                 centavos(a["valor_alocado"])
                 for acerto in acertos_filtrados
                 for a in alocacoes_por_acerto.get(acerto["id"], [])
-                if a["feira_id"] == filtros["feira_id"]
+                if a["cliente_id"] == filtros["cliente_id"]
             )
             rotulo_total = "Total recebido do cliente"
         else:
@@ -6938,7 +6929,7 @@ def area_acertos(dados):
             (
                 filtros["inicio"],
                 filtros["fim"],
-                filtros["feira_id"],
+                filtros["cliente_id"],
                 tuple(a["id"] for a in acertos_filtrados),
             ),
         ):
@@ -6971,8 +6962,8 @@ def area_acertos(dados):
                 for alocacao in aloc_acerto:
                     st.caption(
                         "Cliente: "
-                        + feiras_por_id.get(
-                            alocacao["feira_id"], {}
+                        + clientes_por_id.get(
+                            alocacao["cliente_id"], {}
                         ).get("nome", "Cliente não encontrado")
                         + " — "
                         + moeda(alocacao["valor_alocado"])
@@ -6997,19 +6988,19 @@ def area_acertos(dados):
     elif secao == "Novo acerto":
         st.subheader("Novo acerto do Mano Down")
 
-        if not feiras:
+        if not clientes:
             st.info("Cadastre um cliente antes de registrar um acerto.")
             return
 
         contas = calcular_contas_receber(dados)
 
-        def pendente_do_cliente(feira_id):
-            return contas[feira_id]["pendente"] if feira_id in contas else 0.0
+        def pendente_do_cliente(cliente_id):
+            return contas[cliente_id]["pendente"] if cliente_id in contas else 0.0
 
-        ids_ordenados = [f["id"] for f in ordenar_clientes(feiras)]
+        ids_ordenados = [f["id"] for f in ordenar_clientes(clientes)]
 
         def rotulo_cliente(item_id):
-            nome = rotulo_cliente_unico(feiras_por_id[item_id], feiras)
+            nome = rotulo_cliente_unico(clientes_por_id[item_id], clientes)
             pendente = pendente_do_cliente(item_id)
 
             if pendente > 0:
@@ -7041,7 +7032,7 @@ def area_acertos(dados):
             st.session_state.pop("acerto_busca", None)
 
             cliente_id = seletor_cliente(
-                feiras,
+                clientes,
                 rotulo="Cliente *",
                 chave="acerto_cliente",
                 modo="obrigatorio",
@@ -7109,22 +7100,22 @@ def area_acertos(dados):
                 key="acerto_valor"
             )
 
-            for feira_id in clientes_selecionados:
+            for cliente_id in clientes_selecionados:
                 valor_cliente = st.number_input(
-                    f"Valor referente a {feiras_por_id[feira_id]['nome']} "
+                    f"Valor referente a {clientes_por_id[cliente_id]['nome']} "
                     "(R$) *",
                     min_value=0.0,
                     value=None,
                     placeholder=(
-                        f"Esperado: {moeda(pendente_do_cliente(feira_id))}"
+                        f"Esperado: {moeda(pendente_do_cliente(cliente_id))}"
                     ),
                     step=0.50,
                     format="%.2f",
-                    key=f"acerto_aloc_{feira_id}"
+                    key=f"acerto_aloc_{cliente_id}"
                 )
 
-                alocacoes[feira_id] = valor_cliente
-                conferencia.append((feira_id, valor_cliente))
+                alocacoes[cliente_id] = valor_cliente
+                conferencia.append((cliente_id, valor_cliente))
 
             if clientes_selecionados:
                 soma_c = sum(
@@ -7147,16 +7138,16 @@ def area_acertos(dados):
 
         divergencias = []
 
-        for feira_id, valor_informado in conferencia:
+        for cliente_id, valor_informado in conferencia:
             if valor_informado is None:
                 continue
 
-            esperado = pendente_do_cliente(feira_id)
+            esperado = pendente_do_cliente(cliente_id)
             diferenca_c = centavos(valor_informado) - centavos(esperado)
 
             if diferenca_c != 0:
                 divergencias.append(
-                    f"{feiras_por_id[feira_id]['nome']}: informado "
+                    f"{clientes_por_id[cliente_id]['nome']}: informado "
                     f"{moeda(valor_informado)}, esperado {moeda(esperado)} "
                     f"(diferença de {moeda(diferenca_c / 100)})"
                 )
@@ -7277,7 +7268,7 @@ def area_acertos(dados):
         def rotulo_acerto(item_id):
             acerto_item = acertos_por_id[item_id]
             nomes = ", ".join(
-                feiras_por_id.get(a["feira_id"], {}).get("nome", "?")
+                clientes_por_id.get(a["cliente_id"], {}).get("nome", "?")
                 for a in alocacoes_por_acerto.get(item_id, [])
             )
             partes = [
@@ -7304,7 +7295,7 @@ def area_acertos(dados):
         alocacoes_atuais = alocacoes_por_acerto.get(acerto_id, [])
         chave = str(acerto_id)
 
-        ids_ordenados = [f["id"] for f in ordenar_clientes(feiras)]
+        ids_ordenados = [f["id"] for f in ordenar_clientes(clientes)]
 
         data_editada = st.date_input(
             "Data do recebimento *",
@@ -7333,13 +7324,13 @@ def area_acertos(dados):
 
         if chave_selecao_edicao not in st.session_state:
             st.session_state[chave_selecao_edicao] = [
-                a["feira_id"] for a in alocacoes_atuais
-                if a["feira_id"] in feiras_por_id
+                a["cliente_id"] for a in alocacoes_atuais
+                if a["cliente_id"] in clientes_por_id
             ]
 
         clientes_editados = seletor_clientes(
             prefixo_edicao_acerto,
-            nomes_clientes(feiras),
+            nomes_clientes(clientes),
             rotulo="Clientes relacionados ao depósito *",
             instrucao=(
                 "Marque ou desmarque os clientes incluídos neste depósito."
@@ -7355,7 +7346,7 @@ def area_acertos(dados):
         ]
 
         valores_atuais = {
-            a["feira_id"]: float(a["valor_alocado"])
+            a["cliente_id"]: float(a["valor_alocado"])
             for a in alocacoes_atuais
         }
 
@@ -7373,16 +7364,16 @@ def area_acertos(dados):
             )
 
         else:
-            for feira_id in clientes_editados:
-                alocacoes_editadas[feira_id] = st.number_input(
-                    f"Valor referente a {feiras_por_id[feira_id]['nome']} "
+            for cliente_id in clientes_editados:
+                alocacoes_editadas[cliente_id] = st.number_input(
+                    f"Valor referente a {clientes_por_id[cliente_id]['nome']} "
                     "(R$) *",
                     min_value=0.0,
-                    value=valores_atuais.get(feira_id),
+                    value=valores_atuais.get(cliente_id),
                     placeholder="Ex.: 100,00",
                     step=0.50,
                     format="%.2f",
-                    key=f"editar_acerto_aloc_{chave}_{feira_id}"
+                    key=f"editar_acerto_aloc_{chave}_{cliente_id}"
                 )
 
             if clientes_editados:
@@ -7555,15 +7546,15 @@ def area_despesas(dados):
 
     st.divider()
 
-    feiras = dados["feiras"]
-    feiras_por_id = dados["feiras_por_id"]
+    clientes = dados["clientes"]
+    clientes_por_id = dados["clientes_por_id"]
 
     if secao == "Lista de despesas":
         st.subheader("Despesas registradas")
 
         filtros = filtros_financeiros(
             "fin_dp",
-            feiras,
+            clientes,
             com_categoria=True
         )
 
@@ -7578,8 +7569,8 @@ def area_despesas(dados):
                 filtros["fim"]
             )
             and (
-                not filtros["feira_id"]
-                or d.get("feira_id") == filtros["feira_id"]
+                not filtros["cliente_id"]
+                or d.get("cliente_id") == filtros["cliente_id"]
             )
             and (
                 not filtros["categoria"]
@@ -7649,7 +7640,7 @@ def area_despesas(dados):
             (
                 filtros["inicio"],
                 filtros["fim"],
-                filtros["feira_id"],
+                filtros["cliente_id"],
                 filtros["categoria"],
                 tuple(d["id"] for d in despesas_filtradas),
             ),
@@ -7669,10 +7660,10 @@ def area_despesas(dados):
                     st.markdown(f"**{despesa.get('descricao') or 'Sem descrição'}**")
 
                     cliente_texto = (
-                        feiras_por_id.get(despesa.get("feira_id"), {}).get(
+                        clientes_por_id.get(despesa.get("cliente_id"), {}).get(
                             "nome", "Cliente não encontrado"
                         )
-                        if despesa.get("feira_id")
+                        if despesa.get("cliente_id")
                         else "Sem cliente"
                     )
 
@@ -7697,8 +7688,8 @@ def area_despesas(dados):
             if "despesa_data" not in st.session_state:
                 st.session_state["despesa_data"] = agora_brasil().date()
 
-            feira_id = seletor_cliente(
-                feiras,
+            cliente_id = seletor_cliente(
+                clientes,
                 rotulo="Cliente (opcional)",
                 chave="despesa_cliente",
                 modo="opcional",
@@ -7706,7 +7697,7 @@ def area_despesas(dados):
 
             descricao = st.text_input(
                 "Descrição *",
-                placeholder="Ex.: Combustível para a feira",
+                placeholder="Ex.: Combustível para o cliente",
                 key="despesa_descricao"
             )
 
@@ -7781,7 +7772,7 @@ def area_despesas(dados):
                     "Registrando a despesa... aguarde, não clique novamente."
                 ):
                     nivel, texto, detalhe = registrar_despesa(
-                        feira_id=feira_id,
+                        cliente_id=cliente_id,
                         descricao=descricao,
                         categoria=categoria,
                         valor=valor,
@@ -7840,14 +7831,14 @@ def area_despesas(dados):
         chave = str(despesa_id)
 
         cliente_atual = (
-            despesa.get("feira_id")
-            if despesa.get("feira_id") in feiras_por_id
+            despesa.get("cliente_id")
+            if despesa.get("cliente_id") in clientes_por_id
             else None
         )
 
         with st.form(f"form_editar_despesa_{chave}"):
-            feira_editada = seletor_cliente(
-                feiras,
+            cliente_editada = seletor_cliente(
+                clientes,
                 rotulo="Cliente (opcional)",
                 chave=f"editar_despesa_cliente_{chave}",
                 modo="opcional",
@@ -7857,7 +7848,7 @@ def area_despesas(dados):
             descricao_editada = st.text_input(
                 "Descrição *",
                 value=despesa.get("descricao") or "",
-                placeholder="Ex.: Combustível para a feira",
+                placeholder="Ex.: Combustível para o cliente",
                 key=f"editar_despesa_descricao_{chave}"
             )
 
@@ -7933,7 +7924,7 @@ def area_despesas(dados):
                 ):
                     nivel, texto, detalhe = editar_despesa(
                         despesa_id=despesa_id,
-                        feira_id=feira_editada,
+                        cliente_id=cliente_editada,
                         descricao=descricao_editada,
                         categoria=categoria_editada,
                         valor=valor_editado,
@@ -8063,7 +8054,7 @@ ATALHOS_INICIO = [
     ),
     (
         "Novo cliente", "Cadastros e produtos", "Clientes",
-        {"secao_feiras": "Novo cliente"}
+        {"secao_clientes": "Novo cliente"}
     ),
 ]
 
@@ -8112,7 +8103,7 @@ def agregar_desempenho(dados, inicio, fim, produto_por_associacao):
             por_dia[dia] = por_dia.get(dia, 0) + total_c
 
         cliente = por_cliente.setdefault(
-            venda.get("feira_id"), {"faturamento_c": 0, "vendas": 0}
+            venda.get("cliente_id"), {"faturamento_c": 0, "vendas": 0}
         )
         cliente["faturamento_c"] += total_c
         cliente["vendas"] += 1
@@ -8120,7 +8111,7 @@ def agregar_desempenho(dados, inicio, fim, produto_por_associacao):
         for item in itens:
             quantidade = int(item.get("quantidade") or 0)
             produto = por_produto.setdefault(
-                produto_por_associacao.get(item.get("produto_feira_id")),
+                produto_por_associacao.get(item.get("produto_cliente_id")),
                 {"quantidade": 0, "faturamento_c": 0}
             )
             produto["quantidade"] += quantidade
@@ -8218,7 +8209,7 @@ def tela_inicio():
         produtos = buscar_produtos()
         movimentacoes = buscar_movimentacoes_estoque()
         associacoes = buscar_todos_paginado(lambda: (
-            supabase.table("produtos_feira").select("id, produto_id")
+            supabase.table("produtos_cliente").select("id, produto_id")
         ))
     except Exception:
         st.warning("Não foi possível carregar os indicadores. Tente atualizar a página.")
@@ -8228,8 +8219,8 @@ def tela_inicio():
     produtos_por_id = {p["id"]: p for p in produtos}
     produto_por_associacao = {a["id"]: a["produto_id"] for a in associacoes}
 
-    def nome_cliente(feira_id):
-        return dados["feiras_por_id"].get(feira_id, {}).get(
+    def nome_cliente(cliente_id):
+        return dados["clientes_por_id"].get(cliente_id, {}).get(
             "nome", "Cliente não encontrado"
         )
 
@@ -8248,7 +8239,7 @@ def tela_inicio():
         )
 
     clientes_a_maior = [
-        nome_cliente(c["feira_id"])
+        nome_cliente(c["cliente_id"])
         for c in contas.values()
         if c["situacao"] == "A_MAIOR"
     ]
@@ -8472,7 +8463,7 @@ def tela_inicio():
                 st.success("Nenhum cliente com saldo pendente.")
             else:
                 for conta in pendentes[:5]:
-                    st.write(f"**{nome_cliente(conta['feira_id'])}** — {moeda(conta['pendente'])}")
+                    st.write(f"**{nome_cliente(conta['cliente_id'])}** — {moeda(conta['pendente'])}")
                 if len(pendentes) > 5:
                     st.caption(
                         f"+ {len(pendentes) - 5} cliente(s). Consulte Financeiro > Contas a receber."
@@ -8500,7 +8491,7 @@ def tela_inicio():
                         dados["itens_por_venda"].get(venda["id"], []),
                         venda.get("canal")
                     )
-                    st.write(f"**{nome_cliente(venda['feira_id'])}** — {moeda(total)}")
+                    st.write(f"**{nome_cliente(venda['cliente_id'])}** — {moeda(total)}")
                     st.caption(
                         f"{formatar_data_hora_brasilia(venda['data_venda'])} · "
                         f"{nome_canal_venda(venda.get('canal'))}"
@@ -8522,10 +8513,9 @@ ESCOPO_LIMPEZA_DADOS = {
 
 
 ROTULOS_REGISTROS = {
-    "feiras": "Clientes",
     "clientes": "Clientes",
     "produtos": "Produtos",
-    "produtos_feira": "Associações de produtos",
+    "produtos_cliente": "Associações de produtos",
     "associacoes": "Associações de produtos",
     "vendas": "Vendas",
     "itens_venda": "Itens de venda",
@@ -8539,7 +8529,7 @@ ROTULOS_REGISTROS = {
     "acertos": "Acertos do Mano Down",
     "acertos_md": "Acertos do Mano Down",
     "alocacoes": "Alocações de acertos",
-    "acertos_md_feiras": "Alocações de acertos",
+    "acertos_md_clientes": "Alocações de acertos",
     "alocacoes_acerto": "Alocações de acertos",
     "alocacoes_de_acerto": "Alocações de acertos",
 }
@@ -8551,8 +8541,8 @@ PALAVRAS_ROTULO = {
     "associacao": "associação",
     "alocacoes": "alocações",
     "alocacao": "alocação",
-    "feiras": "clientes",
-    "feira": "cliente",
+    "clientes": "clientes",
+    "cliente": "cliente",
     "md": "Mano Down",
     "estoque": "estoque",
     "venda": "de venda",
@@ -8672,7 +8662,7 @@ def modulo_gerenciamento_dados():
 
         try:
             if tipo == "Cliente":
-                registros = buscar_feiras()
+                registros = buscar_clientes()
                 mapa = {r["id"]: r for r in registros}
                 if not registros:
                     st.info("Não há clientes cadastrados.")
@@ -8691,12 +8681,12 @@ def modulo_gerenciamento_dados():
                     else:
                         registro = mapa[selecionado]
                         contagens = {
-                            "Associações": contar_registros("produtos_feira", "feira_id", selecionado),
-                            "Vendas": contar_registros("vendas", "feira_id", selecionado),
-                            "Itens de venda": contar_registros("itens_venda", "feira_id", selecionado),
-                            "Movimentações": contar_registros("movimentacoes_estoque", "feira_id", selecionado),
-                            "Despesas": contar_registros("despesas", "feira_id", selecionado),
-                            "Alocações de acerto": contar_registros("acertos_md_feiras", "feira_id", selecionado),
+                            "Associações": contar_registros("produtos_cliente", "cliente_id", selecionado),
+                            "Vendas": contar_registros("vendas", "cliente_id", selecionado),
+                            "Itens de venda": contar_registros("itens_venda", "cliente_id", selecionado),
+                            "Movimentações": contar_registros("movimentacoes_estoque", "cliente_id", selecionado),
+                            "Despesas": contar_registros("despesas", "cliente_id", selecionado),
+                            "Alocações de acerto": contar_registros("acertos_md_clientes", "cliente_id", selecionado),
                         }
                         exibir_contagens_vinculos("Registros relacionados", contagens)
                         total_vinculos = sum(contagens.values())
@@ -8730,7 +8720,7 @@ def modulo_gerenciamento_dados():
                             )
                             if confirmar_exclusao_cliente:
                                 try:
-                                    excluir_registro("feiras", "id", selecionado)
+                                    excluir_registro("clientes", "id", selecionado)
                                     st.success("Cliente excluído com sucesso.")
                                     st.rerun()
                                 except Exception as erro:
@@ -8751,7 +8741,7 @@ def modulo_gerenciamento_dados():
                     )
                     registro = mapa[selecionado]
                     contagens = {
-                        "Associações": contar_registros("produtos_feira", "produto_id", selecionado),
+                        "Associações": contar_registros("produtos_cliente", "produto_id", selecionado),
                         "Movimentações": contar_registros("movimentacoes_estoque", "produto_id", selecionado),
                     }
                     exibir_contagens_vinculos("Registros relacionados", contagens)
@@ -8789,8 +8779,8 @@ def modulo_gerenciamento_dados():
                                 st.caption(str(erro))
 
             elif tipo == "Associação de produto":
-                registros = carregar_registros_tabela("produtos_feira")
-                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_feiras()}
+                registros = carregar_registros_tabela("produtos_cliente")
+                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_clientes()}
                 produtos = {r["id"]: r.get("nome", "Produto") for r in buscar_produtos()}
                 mapa = {r["id"]: r for r in registros}
                 if not registros:
@@ -8801,12 +8791,12 @@ def modulo_gerenciamento_dados():
                         list(mapa),
                         format_func=lambda rid: (
                             f"{produtos.get(mapa[rid].get('produto_id'), 'Produto')} — "
-                            f"{clientes.get(mapa[rid].get('feira_id'), 'Cliente')}"
+                            f"{clientes.get(mapa[rid].get('cliente_id'), 'Cliente')}"
                         ),
                         key="ger_dados_associacao"
                     )
                     registro = mapa[selecionado]
-                    qtd_itens = contar_registros("itens_venda", "produto_feira_id", selecionado)
+                    qtd_itens = contar_registros("itens_venda", "produto_cliente_id", selecionado)
                     st.metric("Itens de venda vinculados", qtd_itens)
                     if qtd_itens:
                         st.error(
@@ -8832,7 +8822,7 @@ def modulo_gerenciamento_dados():
                         )
                         if confirmar_exclusao_associacao:
                             try:
-                                excluir_registro("produtos_feira", "id", selecionado)
+                                excluir_registro("produtos_cliente", "id", selecionado)
                                 st.success("Associação excluída com sucesso.")
                                 st.rerun()
                             except Exception as erro:
@@ -8898,7 +8888,7 @@ def modulo_gerenciamento_dados():
                         ),
                         key="ger_dados_acerto"
                     )
-                    qtd_alocacoes = contar_registros("acertos_md_feiras", "acerto_id", selecionado)
+                    qtd_alocacoes = contar_registros("acertos_md_clientes", "acerto_id", selecionado)
                     st.metric("Alocações vinculadas", qtd_alocacoes)
                     _, confirmar_exclusao_acerto = confirmacao_exclusao(
                         "ger_excluir_acerto",
@@ -8929,7 +8919,7 @@ def modulo_gerenciamento_dados():
             elif tipo == "Venda":
                 registros = buscar_vendas()
                 mapa = {r["id"]: r for r in registros}
-                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_feiras()}
+                clientes = {r["id"]: r.get("nome", "Cliente") for r in buscar_clientes()}
                 if not registros:
                     st.info("Não há vendas cadastradas.")
                 else:
@@ -8937,7 +8927,7 @@ def modulo_gerenciamento_dados():
                         "Venda",
                         list(mapa),
                         format_func=lambda rid: (
-                            f"{clientes.get(mapa[rid].get('feira_id'), 'Cliente')} — "
+                            f"{clientes.get(mapa[rid].get('cliente_id'), 'Cliente')} — "
                             f"{formatar_data_hora_brasilia(mapa[rid].get('data_venda'))} — "
                             f"{mapa[rid].get('status', 'Sem status')}"
                         ),
@@ -9239,13 +9229,13 @@ def _relatorio_buscar_todos(tabela, coluna_ordenacao=None, descendente=False):
 
 def _relatorio_carregar_dados():
     """Carrega o histórico completo sem alterar registros ou regras de negócio."""
-    feiras = _relatorio_buscar_todos("feiras", "data_inicio", True)
+    clientes = _relatorio_buscar_todos("clientes", "data_inicio", True)
     produtos = _relatorio_buscar_todos("produtos", "nome")
-    associacoes = _relatorio_buscar_todos("produtos_feira")
+    associacoes = _relatorio_buscar_todos("produtos_cliente")
     vendas = _relatorio_buscar_todos("vendas", "data_venda", True)
     itens = _relatorio_buscar_todos("itens_venda")
     acertos = _relatorio_buscar_todos("acertos_md", "data_recebimento", True)
-    alocacoes = _relatorio_buscar_todos("acertos_md_feiras")
+    alocacoes = _relatorio_buscar_todos("acertos_md_clientes")
     despesas = _relatorio_buscar_todos("despesas", "data_despesa", True)
     movimentacoes = _relatorio_buscar_todos(
         "movimentacoes_estoque", "data_movimentacao", True
@@ -9256,8 +9246,8 @@ def _relatorio_carregar_dados():
         itens_por_venda.setdefault(item["venda_id"], []).append(item)
 
     dados = {
-        "feiras": feiras,
-        "feiras_por_id": {f["id"]: f for f in feiras},
+        "clientes": clientes,
+        "clientes_por_id": {f["id"]: f for f in clientes},
         "produtos": produtos,
         "vendas": vendas,
         "itens_por_venda": itens_por_venda,
@@ -9308,7 +9298,7 @@ def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
     for venda in dados["vendas"]:
         if venda.get("status") != "ATIVA":
             continue
-        if cliente_id and venda.get("feira_id") != cliente_id:
+        if cliente_id and venda.get("cliente_id") != cliente_id:
             continue
         if canal != "Todos os canais" and venda.get("canal") != canal:
             continue
@@ -9321,7 +9311,7 @@ def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
             itens = [
                 item for item in itens
                 if dados["produto_por_associacao"].get(
-                    item.get("produto_feira_id")
+                    item.get("produto_cliente_id")
                 ) == produto_id
             ]
         if not itens:
@@ -9330,7 +9320,7 @@ def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
 
     despesas = [
         d for d in dados["despesas"]
-        if (not cliente_id or d.get("feira_id") == cliente_id)
+        if (not cliente_id or d.get("cliente_id") == cliente_id)
         and dentro_do_periodo(
             _relatorio_data(d.get("data_despesa")), inicio, fim
         )
@@ -9346,12 +9336,12 @@ def _relatorio_filtrar(dados, inicio, fim, cliente_id, produto_id, canal):
     alocacoes = [
         a for a in dados["alocacoes"]
         if a.get("acerto_id") in acertos_ids
-        and (not cliente_id or a.get("feira_id") == cliente_id)
+        and (not cliente_id or a.get("cliente_id") == cliente_id)
     ]
 
     movimentos = [
         m for m in dados["movimentacoes"]
-        if (not cliente_id or m.get("feira_id") == cliente_id)
+        if (not cliente_id or m.get("cliente_id") == cliente_id)
         and (not produto_id or m.get("produto_id") == produto_id)
         and dentro_do_periodo(
             _relatorio_data_movimentacao(m.get("data_movimentacao")), inicio, fim
@@ -9391,7 +9381,7 @@ def _relatorio_resumir(dados, filtrados, cliente_id=None, produto_id=None):
             faturamento_direto += total
 
         cliente = vendas_por_cliente.setdefault(
-            venda.get("feira_id"), {"vendas": 0, "faturamento": 0.0, "quantidade": 0}
+            venda.get("cliente_id"), {"vendas": 0, "faturamento": 0.0, "quantidade": 0}
         )
         cliente["vendas"] += 1
         cliente["faturamento"] += total
@@ -9400,7 +9390,7 @@ def _relatorio_resumir(dados, filtrados, cliente_id=None, produto_id=None):
             quantidade = int(item.get("quantidade") or 0)
             qtd_vendida += quantidade
             produto_id_item = dados["produto_por_associacao"].get(
-                item.get("produto_feira_id")
+                item.get("produto_cliente_id")
             )
             produto = vendas_por_produto.setdefault(
                 produto_id_item, {"quantidade": 0, "faturamento": 0.0}
@@ -9463,7 +9453,7 @@ def _relatorio_tabela_clientes(dados, resumo):
         reverse=True
     )
     for cliente_id, valores in ordenados:
-        cliente = dados["feiras_por_id"].get(cliente_id, {})
+        cliente = dados["clientes_por_id"].get(cliente_id, {})
         linhas.append({
             "Cliente": cliente.get("nome", "Não identificado"),
             "Vendas": valores["vendas"],
@@ -9497,13 +9487,13 @@ def _relatorio_estoque(dados, filtrados, produto_id=None, cliente_id=None):
         )
         if cliente_id:
             clientes = [
-                dados["feiras_por_id"].get(cliente_id, {"nome": "Cliente"})
+                dados["clientes_por_id"].get(cliente_id, {"nome": "Cliente"})
             ]
         else:
-            clientes = dados["feiras"]
+            clientes = dados["clientes"]
         saldo_clientes = sum(
             calcular_saldo_estoque(
-                dados["movimentacoes"], produto["id"], "FEIRA", c["id"]
+                dados["movimentacoes"], produto["id"], "CLIENTE", c["id"]
             ) for c in clientes
         )
         resultado.append({
@@ -9525,10 +9515,10 @@ def _relatorio_auditoria(
         if not produto_id or p.get("id") == produto_id
     ]
     clientes_verificados = (
-        [dados["feiras_por_id"][cliente_id]]
-        if cliente_id in dados["feiras_por_id"]
+        [dados["clientes_por_id"][cliente_id]]
+        if cliente_id in dados["clientes_por_id"]
         else []
-    ) if cliente_id else dados["feiras"]
+    ) if cliente_id else dados["clientes"]
 
     for produto in produtos_verificados:
         saldo_central = calcular_saldo_estoque(
@@ -9543,7 +9533,7 @@ def _relatorio_auditoria(
         for cliente in clientes_verificados:
             saldo_cliente = calcular_saldo_estoque(
                 dados["movimentacoes"], produto["id"],
-                "FEIRA", cliente["id"]
+                "CLIENTE", cliente["id"]
             )
             if saldo_cliente < 0:
                 alertas.append({
@@ -9563,8 +9553,8 @@ def _relatorio_auditoria(
     ) if cliente_id else list(contas.values())
     for conta in contas_verificadas:
         if conta["situacao"] == "A_MAIOR":
-            nome = dados["feiras_por_id"].get(
-                conta["feira_id"], {}
+            nome = dados["clientes_por_id"].get(
+                conta["cliente_id"], {}
             ).get("nome", "Cliente não identificado")
             alertas.append({
                 "Verificação": "Recebimentos acima do devido",
@@ -9752,7 +9742,7 @@ def modulo_relatorios():
         )
         with col_cliente:
             cliente_id = seletor_cliente(
-                dados["feiras"],
+                dados["clientes"],
                 rotulo="Cliente",
                 chave="relatorio_cliente",
                 modo="filtro",
@@ -9851,7 +9841,7 @@ def modulo_relatorios():
             total, a_receber = calcular_totais_venda(
                 venda["_itens_relatorio"], venda.get("canal")
             )
-            cliente = dados["feiras_por_id"].get(venda.get("feira_id"), {})
+            cliente = dados["clientes_por_id"].get(venda.get("cliente_id"), {})
             linhas.append({
                 "Data": formatar_data_hora_brasilia(venda.get("data_venda")),
                 "Cliente": cliente.get("nome", "Não identificado"),
@@ -9890,7 +9880,7 @@ def modulo_relatorios():
                 key=lambda item: item[1]["faturamento"],
                 reverse=True
             )[:12]:
-                nome = dados["feiras_por_id"].get(
+                nome = dados["clientes_por_id"].get(
                     cliente_id_item, {}
                 ).get("nome", "Cliente não identificado")
                 rotulo = nome
@@ -9952,7 +9942,7 @@ def modulo_relatorios():
         movimentos_linhas = []
         for m in filtrados["movimentacoes"]:
             produto = dados["produtos_por_id"].get(m.get("produto_id"), {})
-            cliente = dados["feiras_por_id"].get(m.get("feira_id"), {})
+            cliente = dados["clientes_por_id"].get(m.get("cliente_id"), {})
             movimentos_linhas.append({
                 "Data": formatar_data_movimentacao(m.get("data_movimentacao")),
                 "Produto": produto.get("nome", "Não identificado"),
@@ -10034,7 +10024,7 @@ def modulo_relatorios():
             st.dataframe([
                 {
                     "Data": formatar_data_hora_brasilia(v.get("data_venda")),
-                    "Cliente": dados["feiras_por_id"].get(v.get("feira_id"), {}).get("nome", "Não identificado"),
+                    "Cliente": dados["clientes_por_id"].get(v.get("cliente_id"), {}).get("nome", "Não identificado"),
                     "Canal": nome_canal_venda(v.get("canal")),
                     "Observações": v.get("observacoes") or "—"
                 } for v in canceladas
@@ -10088,7 +10078,7 @@ def modulo_relatorios():
                     "linhas": [
                         {
                             "Data": formatar_data_hora_brasilia(v.get("data_venda")),
-                            "Cliente": dados["feiras_por_id"].get(v.get("feira_id"), {}).get("nome", "Não identificado"),
+                            "Cliente": dados["clientes_por_id"].get(v.get("cliente_id"), {}).get("nome", "Não identificado"),
                             "Canal": nome_canal_venda(v.get("canal")),
                             "Unidades": sum(int(i.get("quantidade") or 0) for i in v["_itens_relatorio"]),
                             "Faturamento": formatar_moeda(calcular_totais_venda(v["_itens_relatorio"], v.get("canal"))[0])
@@ -10113,7 +10103,7 @@ def modulo_relatorios():
                             "Produto": dados["produtos_por_id"].get(m.get("produto_id"), {}).get("nome", "Não identificado"),
                             "Tipo": nome_tipo_movimentacao(m.get("tipo")),
                             "Quantidade": m.get("quantidade", 0),
-                            "Cliente": dados["feiras_por_id"].get(m.get("feira_id"), {}).get("nome", "Estoque central"),
+                            "Cliente": dados["clientes_por_id"].get(m.get("cliente_id"), {}).get("nome", "Estoque central"),
                             "Origem": m.get("origem", ""),
                             "Destino": m.get("destino", "")
                         } for m in filtrados["movimentacoes"]
@@ -10198,7 +10188,7 @@ ICONES_MODULOS = {
 # sem forçar a seção inicial ao trocar de módulo: a última seção de
 # cada módulo fica lembrada ("voltar para onde estava").
 OPCOES_SECOES = {
-    "secao_feiras": [
+    "secao_clientes": [
         "Lista de clientes", "Novo cliente",
         "Editar cliente", "Duplicar cliente",
     ],
@@ -10206,7 +10196,7 @@ OPCOES_SECOES = {
         "Lista de produtos", "Novo produto",
         "Editar produto", "Duplicar produto",
     ],
-    "secao_produtos_feira": [
+    "secao_produtos_cliente": [
         "Lista de associações", "Nova associação", "Editar associação",
     ],
     "secao_vendas": ["Lista de vendas", "Nova venda"],
@@ -10226,10 +10216,10 @@ OPCOES_SECOES = {
 }
 
 SECOES_INICIAIS = {
-    "Clientes": ("secao_feiras", "Lista de clientes"),
+    "Clientes": ("secao_clientes", "Lista de clientes"),
     "Produtos": ("secao_produtos", "Lista de produtos"),
     "Produtos por cliente": (
-        "secao_produtos_feira", "Lista de associações"
+        "secao_produtos_cliente", "Lista de associações"
     ),
     "Vendas": ("secao_vendas", "Lista de vendas"),
     "Estoque": ("secao_estoque", "Saldos de estoque"),
@@ -10520,13 +10510,13 @@ def tela_principal():
         tela_inicio()
 
     elif pagina == "Clientes":
-        modulo_feiras()
+        modulo_clientes()
 
     elif pagina == "Produtos":
         modulo_produtos()
 
     elif pagina == "Produtos por cliente":
-        modulo_produtos_feira()
+        modulo_produtos_cliente()
 
     elif pagina == "Vendas":
         modulo_vendas()
